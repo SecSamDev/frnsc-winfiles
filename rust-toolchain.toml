@@ -1,0 +1,5 @@
+# Pinned so a new stable release can't break the gate with new lints.
+# Raise it deliberately, in its own commit, and fix what the new version finds.
+[toolchain]
+channel = "1.97.1"
+components = ["rustfmt", "clippy"]

@@ -1,0 +1,14 @@
+[package]
+name = "frnsc-winfiles"
+version = "0.1.0"
+authors = ["Samuel Garcés Marín <samuel.garces@protonmail.com>"]
+keywords = ["forensic", "windows", "recyclebin", "powershell", "cybersecurity"]
+categories = ["parsing"]
+description = "Pure rust parsers for Windows file artifacts: Recycle Bin, PowerShell history and scheduled tasks"
+license = "MIT"
+edition = "2024"
+rust-version = "1.88"
+repository = "https://github.com/ForensicRS/frnsc-winfiles"
+
+[dependencies]
+forensic-rs = "0.14"

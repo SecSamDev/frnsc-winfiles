@@ -8,8 +8,8 @@ use forensic_rs::prelude::*;
 
 use super::{RecycleFormat, RecycledItem, read_i_file, read_info2};
 use crate::locate::{
-    MAX_FOUND, is_windows_volume, locate_files, read_bounded, resolve_dir, subdirectories,
-    walk_files,
+    MAX_FOUND, canonical, is_windows_volume, locate_files, read_bounded, resolve_dirs,
+    subdirectories, walk_files,
 };
 
 /// The ForensicArtifacts definition of the Recycle Bin's metadata files.
@@ -115,7 +115,7 @@ fn bin_folders(fs: &dyn FileSystem, errors: &mut Vec<ForensicError>) -> Vec<Stri
 fn bin_roots(fs: &dyn FileSystem) -> Vec<FPathBuf> {
     BIN_ROOTS
         .iter()
-        .filter_map(|name| resolve_dir(fs, "C:", &[name]))
+        .flat_map(|name| resolve_dirs(fs, "C:", &[name]))
         .collect()
 }
 
@@ -382,19 +382,28 @@ impl ArtifactParserFactory for RecycleBinParserFactory {
         })?;
         let mut errors = located.errors;
         let mut folders: BTreeMap<String, Vec<(FPathBuf, FoundBy)>> = BTreeMap::new();
+        // The bin folders by the form their names are compared in.
+        let mut spelled: BTreeMap<String, String> = BTreeMap::new();
+        for folder in bin_folders(fs.as_ref(), &mut errors) {
+            spelled.insert(canonical(&folder).to_ascii_lowercase(), folder.clone());
+            folders.entry(folder).or_default();
+        }
         for (path, found_by) in located.files {
             if !is_metadata(path.as_str()) || in_deleted_folder(path.as_str()) {
                 continue;
             }
-            let folder = path
+            let parent = path
                 .as_path()
                 .parent()
                 .map(|p| p.to_string())
                 .unwrap_or_default();
+            // A folder listed above keeps its own spelling; a second one differing only by
+            // case is its own folder.
+            let folder = match spelled.get(&canonical(&parent).to_ascii_lowercase()) {
+                Some(listed) if !folders.contains_key(&parent) => listed.clone(),
+                _ => parent,
+            };
             folders.entry(folder).or_default().push((path, found_by));
-        }
-        for folder in bin_folders(fs.as_ref(), &mut errors) {
-            folders.entry(folder).or_default();
         }
         let run = Arc::new(Run {
             fs: fs.clone(),

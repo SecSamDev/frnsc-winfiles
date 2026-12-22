@@ -238,3 +238,31 @@ pub fn cancelled_reads(
     drop(read);
     out
 }
+
+/// The files as evidence is opened: a folder behind a `ChRootFileSystem`, where `C:` is implied
+/// and a search spells paths without it.
+pub fn mounted(files: &[(&str, Vec<u8>)]) -> std::sync::Arc<dyn FileSystem> {
+    let mut inner = InMemoryVirtualFileSystem::new();
+    for (path, bytes) in files {
+        inner.add_file(format!("evidence/{path}"), bytes.clone());
+    }
+    std::sync::Arc::new(ChRootFileSystem::new(
+        "evidence",
+        std::sync::Arc::new(inner),
+    ))
+}
+
+/// Runs `parser` over `fs` without and with `definition`.
+pub fn run_mounted(
+    parser: &dyn ArtifactParserFactory,
+    fs: std::sync::Arc<dyn FileSystem>,
+    definition: std::sync::Arc<dyn ArtifactCatalog>,
+) -> [Vec<ForensicResult<ForensicData>>; 2] {
+    [
+        run(parser, TriageSources::builder().vfs(fs.clone()).build()),
+        run(
+            parser,
+            TriageSources::builder().vfs(fs).catalog(definition).build(),
+        ),
+    ]
+}

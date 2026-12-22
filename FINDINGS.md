@@ -13,6 +13,13 @@
   searches and bin folder listings at 1,000,000 files).
 - `C:` is assumed as the system volume: whatever opens the evidence has to mount it so (settle
   when the pipeline runs these parsers).
+- A collection with its own layout (no `C:\Windows`) has its tasks and `TaskCache` reported
+  apart, never compared, even when it holds only one `System32\Tasks` (open: the maintainer
+  decides).
+- Second review minors left open: `SysWOW64` and `Windows.old` tasks say `located_by` =
+  `file_name`; any `$R*` name counts as orphan content and `Dc<n>` content without an `INFO2`
+  entry is not reported; `artifact.path` is spelled differently with and without a catalog; a
+  name search keeps every visited folder in memory.
 - UTF-16 history without a BOM is only recognised when its first two characters are Latin-1.
 
 ## Findings

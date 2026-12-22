@@ -51,7 +51,8 @@ on disk (`recyclebin.size_on_disk`).
 The Windows volume must be presented as `C:`, as the registry reader expects. When the source has
 `C:\Windows`, only the standard places are read, including `Windows.old`: a history, `$I` file or
 task copied into some other folder is not found. Any other source is taken for a collection with
-its own layout and searched by name. A run with an artifact catalog also searches as the catalog
+its own layout: it is searched by name when the standard places hold nothing, and its tasks are
+not compared with a registry. A run with an artifact catalog also searches as the catalog
 says. Of two Windows installations on one volume, only `C:\Windows` is compared with a registry.
 
 ## Not covered

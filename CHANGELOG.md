@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Paths are compared whatever their spelling, so a catalog run no longer doubles history commands
+  or orphan content; folders differing only by case are all read; a source without `C:` is read
+  from its root; the task join stays fast with many unread folders.
+
 ### Added
 
 - Readers for Recycle Bin `$I` (versions 1 and 2) and `INFO2` files.

@@ -69,12 +69,27 @@ pub struct JoinedTask {
     pub anomalies: Vec<TaskAnomaly>,
 }
 
-fn under(path: &str, prefixes: &[String]) -> bool {
-    let path = fold(path);
-    prefixes.iter().any(|prefix| {
-        path.strip_prefix(&fold(prefix))
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
-    })
+/// Task path prefixes, looked up by a path's own folders: a hostile source can have a great
+/// many, so they are never compared one by one.
+pub(super) struct Prefixes(BTreeSet<String>);
+
+impl Prefixes {
+    pub fn new(prefixes: &[String]) -> Self {
+        Self(prefixes.iter().map(|p| fold(p)).collect())
+    }
+
+    /// Whether `path` is one of them or lies below one.
+    pub fn covers(&self, path: &str) -> bool {
+        if self.0.is_empty() {
+            return false;
+        }
+        let path = fold(path);
+        self.0.contains("")
+            || self.0.contains(&path)
+            || path
+                .match_indices('\\')
+                .any(|(at, _)| self.0.contains(&path[..at]))
+    }
 }
 
 /// Whether the two sides would run different things. `false` when one side can't say.
@@ -129,6 +144,8 @@ pub fn join(
             });
         }
     }
+    let unlisted = Prefixes::new(&tree.unlisted);
+    let unlisted_registry = Prefixes::new(&tree.unlisted_registry);
     let mut cache = cache.unwrap_or_default();
     // A `Tree` key takes the file before a `Tasks` key nothing points at.
     cache.sort_by_key(|task| task.orphan_task);
@@ -148,7 +165,7 @@ pub fn join(
             taken.insert(key);
         }
         let mut anomalies = Vec::new();
-        if !had_file && tree.present && !under(&task.path, &tree.unlisted) {
+        if !had_file && tree.present && !unlisted.covers(&task.path) {
             anomalies.push(TaskAnomaly::MissingFile);
         }
         if !task.has_sd && !task.orphan_task {
@@ -195,7 +212,7 @@ pub fn join(
     }
     for file in by_path.into_values().flatten() {
         let mut anomalies = Vec::new();
-        if registry_known && !under(&file.task_path, &tree.unlisted_registry) {
+        if registry_known && !unlisted_registry.covers(&file.task_path) {
             anomalies.push(TaskAnomaly::UnregisteredFile);
         }
         out.push(JoinedTask {

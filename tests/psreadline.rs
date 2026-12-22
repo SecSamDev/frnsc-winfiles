@@ -261,3 +261,40 @@ fn histories_of_a_previous_installation_are_read() {
         assert_eq!(oks(&items).len(), 1, "{items:?}");
     }
 }
+
+const HISTORY_TAIL: &str =
+    "AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt";
+
+#[test]
+fn a_mounted_folder_reads_each_command_once_with_or_without_a_catalog() {
+    let path = format!("Users/bob/{HISTORY_TAIL}");
+    let fs = mounted(&[(&path, b"whoami\n".to_vec()), ("Windows/a", vec![])]);
+    let definition = catalog("WindowsPowerShellHistory", DEFINITION_PATHS);
+    for items in run_mounted(&PowerShellHistoryParserFactory::new(), fs, definition) {
+        assert_eq!(oks(&items).len(), 1, "{items:?}");
+    }
+}
+
+/// Real collections hold both `System32` and `system32`.
+#[test]
+fn folders_that_differ_only_by_case_are_all_read() {
+    for (first, second) in [("System32", "system32"), ("system32", "System32")] {
+        let system = format!("C:/Windows/{second}/config/systemprofile/{HISTORY_TAIL}");
+        let fs = InMemoryVirtualFileSystem::new()
+            .with_file(format!("C:/Windows/{first}/other"), "")
+            .with_file(system, "a\n");
+        for items in run_both(fs) {
+            assert_eq!(oks(&items).len(), 1, "{second}: {items:?}");
+        }
+    }
+}
+
+#[test]
+fn a_mounted_collection_reads_each_command_once() {
+    let path = format!("Users/bob/{HISTORY_TAIL}");
+    let fs = mounted(&[(&path, b"whoami\n".to_vec())]);
+    let definition = catalog("WindowsPowerShellHistory", DEFINITION_PATHS);
+    for items in run_mounted(&PowerShellHistoryParserFactory::new(), fs, definition) {
+        assert_eq!(oks(&items).len(), 1, "{items:?}");
+    }
+}

@@ -108,15 +108,31 @@ fn walk_capped(
     found
 }
 
+/// A path without its leading `/` or drive: a catalog, a search and a listing spell the same
+/// file differently. Compare these, never the raw strings.
+pub(crate) fn canonical(path: &str) -> &str {
+    let path = path.trim_start_matches('/');
+    let path = match path.as_bytes() {
+        [_, b':', ..] => &path[2..],
+        _ => path,
+    };
+    path.trim_start_matches('/')
+}
+
 /// The subdirectories of `parent`.
 pub(crate) fn subdirectories(
     fs: &dyn FileSystem,
     parent: &str,
     errors: &mut Vec<ForensicError>,
 ) -> Vec<FPathBuf> {
-    // An absent folder is the caller's normal case.
-    let Ok(entries) = fs.read_dir(FPath::new(parent)) else {
-        return Vec::new();
+    let entries = match fs.read_dir(FPath::new(parent)) {
+        Ok(entries) => entries,
+        // An absent folder is the caller's normal case.
+        Err(e) if e.kind() == ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            errors.push(e.with_path(parent.to_string()));
+            return Vec::new();
+        }
     };
     let mut out = Vec::new();
     for entry in entries {
@@ -129,27 +145,40 @@ pub(crate) fn subdirectories(
     out
 }
 
-/// The directory `names` below `root`, each name matched ignoring case: a collection copied onto
-/// a case-sensitive filesystem keeps whatever case Windows used.
-pub(crate) fn resolve_dir(fs: &dyn FileSystem, root: &str, names: &[&str]) -> Option<FPathBuf> {
-    let mut at = FPathBuf::from(root);
+/// Every directory `names` below `root`, each name matched ignoring case: a collection copied
+/// onto a case-sensitive filesystem keeps whatever case Windows used, even both `System32` and
+/// `system32`. A filesystem with no `C:` is read from its root instead.
+pub(crate) fn resolve_dirs(fs: &dyn FileSystem, root: &str, names: &[&str]) -> Vec<FPathBuf> {
+    let root = match root {
+        "C:" if fs.read_dir(FPath::new(root)).is_err() => "",
+        _ => root,
+    };
+    let mut at = vec![FPathBuf::from(root)];
+    // What can't be listed here is met again, and reported, by whoever reads it.
     let mut errors = Vec::new();
     for name in names {
-        at = subdirectories(fs, at.as_str(), &mut errors)
-            .into_iter()
-            .find(|d| {
-                d.as_path()
-                    .file_name()
-                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
-            })?;
+        let mut next = Vec::new();
+        for folder in &at {
+            next.extend(
+                subdirectories(fs, folder.as_str(), &mut errors)
+                    .into_iter()
+                    .filter(|d| {
+                        d.as_path()
+                            .file_name()
+                            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+                    }),
+            );
+        }
+        at = next;
     }
-    Some(at)
+    at.sort();
+    at
 }
 
 /// Whether the source is a Windows volume, whose artifacts are in their standard places.
 /// Anything else is a collection with its own layout, to be searched by name.
 pub(crate) fn is_windows_volume(fs: &dyn FileSystem) -> bool {
-    resolve_dir(fs, "C:", &["Windows"]).is_some()
+    !resolve_dirs(fs, "C:", &["Windows"]).is_empty()
 }
 
 /// The whole file, unless it is larger than `max` bytes.

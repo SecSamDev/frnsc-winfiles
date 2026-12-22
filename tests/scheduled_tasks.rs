@@ -537,3 +537,57 @@ fn each_task_file_is_reported_once_from_a_mounted_folder() {
     let items = run(&ScheduledTasksParserFactory::new(), sources);
     assert_eq!(oks(&items).len(), 1, "{items:?}");
 }
+
+#[test]
+fn tasks_under_a_second_spelling_of_system32_are_read() {
+    let xml = healthy_xml();
+    for (first, second) in [("System32", "system32"), ("system32", "System32")] {
+        let fs = files(&[
+            (&format!("C:/Windows/{first}/other"), Vec::new()),
+            (&format!("C:/Windows/{second}/Tasks/Updater"), xml.clone()),
+        ]);
+        let items = parse(Some(fs), Some(Reg::of(&xml).registry()));
+        assert!(errs(&items).is_empty(), "{second}: {items:?}");
+        assert!(anomalies(&items, r"\Updater").is_empty(), "{second}");
+    }
+}
+
+#[test]
+fn a_source_that_does_not_know_c_is_read_from_its_root() {
+    let xml = healthy_xml();
+    let fs = files(&[("Windows/System32/Tasks/Updater", xml.clone())]);
+    let items = parse(Some(fs), Some(Reg::of(&xml).registry()));
+    assert!(errs(&items).is_empty(), "{items:?}");
+    assert_eq!(oks(&items).len(), 1, "{items:?}");
+    assert_eq!(list(oks(&items)[0], "task.sources"), ["xml", "registry"]);
+}
+
+/// A hostile tree can leave a great many unread folders: the join must not compare each with each.
+#[test]
+fn the_join_stays_fast_with_many_unread_folders() {
+    let tree = StandardTree {
+        present: true,
+        unlisted: (0..30_000).map(|n| format!(r"\gone{n}")).collect(),
+        unlisted_registry: Vec::new(),
+    };
+    let found = (0..30_000)
+        .map(|n| FoundFile {
+            task_path: format!(r"\task{n}"),
+            path: FPathBuf::from("x"),
+            task: None,
+            sha256: None,
+            standard: true,
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let joined = join(
+        found,
+        Some(Vec::new()),
+        &StandardTree {
+            unlisted_registry: tree.unlisted.clone(),
+            ..tree
+        },
+    );
+    assert_eq!(joined.len(), 30_000);
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+}

@@ -1,13 +1,15 @@
 //! [`PowerShellHistoryParserFactory`]: one record per command.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use forensic_rs::dictionary;
 use forensic_rs::prelude::*;
 
 use super::{HistoryCommand, HistoryReader, MAX_FILE};
-use crate::locate::{is_windows_volume, locate_files, resolve_dir, subdirectories, walk_files};
+use crate::locate::{
+    canonical, is_windows_volume, locate_files, resolve_dirs, subdirectories, walk_files,
+};
 
 /// The ForensicArtifacts definition of the console host's history.
 pub const DEFINITION: &str = "WindowsPowerShellHistory";
@@ -106,9 +108,9 @@ fn profile_histories(
     let mut profiles: Vec<FPathBuf> = Vec::new();
     // The installation and the one an upgrade left behind.
     for base in [&[][..], &["Windows.old"][..]] {
-        let below = |names: &[&str]| resolve_dir(fs, "C:", &[base, names].concat());
+        let below = |names: &[&str]| resolve_dirs(fs, "C:", &[base, names].concat());
         for names in [&["Users"][..], &["Windows", "ServiceProfiles"][..]] {
-            if let Some(parent) = below(names) {
+            for parent in below(names) {
                 profiles.extend(subdirectories(fs, parent.as_str(), errors));
             }
         }
@@ -118,7 +120,7 @@ fn profile_histories(
         }
     }
     for user in profiles {
-        if let Some(folder) = resolve_dir(fs, user.as_str(), &HISTORY_DIR) {
+        for folder in resolve_dirs(fs, user.as_str(), &HISTORY_DIR) {
             out.extend(walk_files(
                 fs,
                 folder.as_str(),
@@ -249,26 +251,41 @@ impl ArtifactParserFactory for PowerShellHistoryParserFactory {
         let located = locate_files(ctx, fs.as_ref(), DEFINITION, |_| (Vec::new(), Vec::new()))?;
         let by_catalog = located.by_catalog;
         let mut errors = located.errors;
-        let mut seen = BTreeSet::new();
-        let mut files: Vec<HistoryFile> = Vec::new();
-        let in_profiles = profile_histories(fs.as_ref(), ctx.cancellation(), &mut errors);
-        let no_profile_history = in_profiles.is_empty();
-        let profiles = in_profiles
-            .into_iter()
-            .map(|p| (p, FoundBy::Location, false));
-        for (path, found_by, from_catalog) in located
-            .files
-            .into_iter()
-            .map(|(p, f)| (p, f, by_catalog))
-            .chain(profiles)
-        {
-            if seen.insert(path.as_str().to_ascii_lowercase()) {
-                files.push(HistoryFile {
+        // Every history the profiles list, each its own file even when names differ only by case.
+        let mut files: Vec<HistoryFile> =
+            profile_histories(fs.as_ref(), ctx.cancellation(), &mut errors)
+                .into_iter()
+                .map(|path| HistoryFile {
+                    path,
+                    found_by: FoundBy::Location,
+                    by_catalog: false,
+                })
+                .collect();
+        let no_profile_history = files.is_empty();
+        let key = |path: &FPathBuf| canonical(path.as_str()).to_ascii_lowercase();
+        let mut seen: BTreeMap<String, usize> = files
+            .iter()
+            .enumerate()
+            .map(|(i, file)| (key(&file.path), i))
+            .collect();
+        // What the catalog and the name search find may be one of those, spelled another way.
+        let mut add =
+            |files: &mut Vec<HistoryFile>, found: HistoryFile| match seen.get(&key(&found.path)) {
+                Some(&at) => files[at].by_catalog |= found.by_catalog,
+                None => {
+                    seen.insert(key(&found.path), files.len());
+                    files.push(found);
+                }
+            };
+        for (path, found_by) in located.files {
+            add(
+                &mut files,
+                HistoryFile {
                     path,
                     found_by,
-                    by_catalog: from_catalog,
-                });
-            }
+                    by_catalog,
+                },
+            );
         }
         // Nothing in a profile: a collection with its own layout, which the catalog's name
         // search only covers for the console host.
@@ -281,13 +298,14 @@ impl ArtifactParserFactory for PowerShellHistoryParserFactory {
                 ctx.cancellation(),
                 &mut errors,
             ) {
-                if seen.insert(path.as_str().to_ascii_lowercase()) {
-                    files.push(HistoryFile {
+                add(
+                    &mut files,
+                    HistoryFile {
                         path,
                         found_by: FoundBy::FileName,
                         by_catalog: false,
-                    });
-                }
+                    },
+                );
             }
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));

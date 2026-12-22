@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use forensic_rs::prelude::*;
 
+use super::join::Prefixes;
 use super::{TaskAction, normalize_clsid};
 use crate::bytes::{Bytes, filetime, utf16z};
 
@@ -425,16 +426,14 @@ fn read_capped(registry: &dyn Registry, max: usize) -> ForensicResult<Option<Tas
             key_last_write: entry.last_write,
         });
     }
+    let unlisted = Prefixes::new(&cache.unlisted);
     for (lower, (guid, definition)) in definitions {
         let path = definition
             .path
             .clone()
             .unwrap_or_else(|| format!(r"\{guid}"));
         let folded = path.to_ascii_lowercase();
-        let hidden_from_us = cache
-            .unlisted
-            .iter()
-            .any(|prefix| folded.starts_with(&prefix.to_ascii_lowercase()));
+        let hidden_from_us = unlisted.covers(&path);
         if pointed.contains(&(lower, folded)) {
             continue;
         }

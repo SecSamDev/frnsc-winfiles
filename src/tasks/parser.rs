@@ -10,7 +10,7 @@ use super::{
     FoundFile, JoinedTask, StandardTree, TaskAction, TaskAnomaly, join, parse_task_xml,
     read_task_cache,
 };
-use crate::locate::{is_windows_volume, read_bounded, resolve_dir};
+use crate::locate::{canonical, is_windows_volume, read_bounded, resolve_dirs};
 
 /// Deep enough for `<collection>/<host>/C/Windows.old/Windows/System32/Tasks`.
 const SEARCH_DEPTH: u32 = 10;
@@ -219,9 +219,12 @@ const OTHER_TASK_FOLDERS: [&[&str]; 3] = [
 
 /// Each legacy `.job` task, which this parser does not read.
 fn job_files(fs: &dyn FileSystem, errors: &mut Vec<ForensicError>) {
-    let Some(folder) = resolve_dir(fs, "C:", &["Windows", "Tasks"]) else {
-        return;
-    };
+    for folder in resolve_dirs(fs, "C:", &["Windows", "Tasks"]) {
+        job_files_in(fs, folder, errors);
+    }
+}
+
+fn job_files_in(fs: &dyn FileSystem, folder: FPathBuf, errors: &mut Vec<ForensicError>) {
     let entries = match fs.read_dir(folder.as_path()) {
         Ok(entries) => entries,
         Err(e) => return errors.push(e.with_path(folder)),
@@ -247,8 +250,8 @@ fn collect(
         cancellation: cancellation.clone(),
         ..Collected::default()
     };
-    let standard = resolve_dir(fs, "C:", &["Windows", "System32", "Tasks"]);
-    if let Some(folder) = &standard {
+    let standard = resolve_dirs(fs, "C:", &["Windows", "System32", "Tasks"]);
+    for folder in &standard {
         tree.present = true;
         out.tree(fs, folder.as_path(), "", 0, true, &mut tree.unlisted);
     }
@@ -256,15 +259,15 @@ fn collect(
     let folders = if is_windows_volume(fs) {
         OTHER_TASK_FOLDERS
             .iter()
-            .filter_map(|names| resolve_dir(fs, "C:", names))
+            .flat_map(|names| resolve_dirs(fs, "C:", names))
             .collect()
     } else {
         task_folders(fs, cancellation, &mut out.errors)
     };
     for folder in folders {
         let is_standard = standard
-            .as_ref()
-            .is_some_and(|s| s.as_str().eq_ignore_ascii_case(folder.as_str()));
+            .iter()
+            .any(|s| canonical(s.as_str()).eq_ignore_ascii_case(canonical(folder.as_str())));
         if !is_standard {
             out.tree(fs, folder.as_path(), "", 0, false, &mut Vec::new());
         }

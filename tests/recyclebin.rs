@@ -421,3 +421,19 @@ fn the_fat_recycled_folder_is_a_standard_place() {
         assert!(errs(&items).is_empty(), "{items:?}");
     }
 }
+
+#[test]
+fn a_mounted_folder_reports_an_orphan_once_with_or_without_a_catalog() {
+    let fs = mounted(&[
+        (
+            "$Recycle.Bin/S-1-5-21-1/$IAAAAAA.txt",
+            i_v2(r"C:\a.txt", 1, T),
+        ),
+        ("$Recycle.Bin/S-1-5-21-1/$RBBBBBB.txt", vec![1]),
+        ("Windows/a", vec![]),
+    ]);
+    let definition = catalog("WindowsRecycleBinMetadata", &[r"\$Recycle.Bin\*\$I*"]);
+    for items in run_mounted(&RecycleBinParserFactory::new(), fs, definition) {
+        assert_eq!(oks(&items).len(), 2, "{items:?}");
+    }
+}

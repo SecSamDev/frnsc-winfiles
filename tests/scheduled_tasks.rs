@@ -522,3 +522,18 @@ fn a_windows_volume_reports_its_other_task_folders_and_no_stray_ones() {
     paths.sort();
     assert_eq!(paths, [r"\old", r"\wow"], "{items:?}");
 }
+
+/// Behind a `ChRootFileSystem`, as evidence is opened, a search spells paths without `C:`.
+#[test]
+fn each_task_file_is_reported_once_from_a_mounted_folder() {
+    let xml = healthy_xml();
+    let mut inner = InMemoryVirtualFileSystem::new();
+    inner.add_file("evidence/Windows/System32/Tasks/Updater", xml.clone());
+    let fs: std::sync::Arc<dyn FileSystem> = std::sync::Arc::new(ChRootFileSystem::new(
+        "evidence",
+        std::sync::Arc::new(inner),
+    ));
+    let sources = TriageSources::builder().vfs(fs).build();
+    let items = run(&ScheduledTasksParserFactory::new(), sources);
+    assert_eq!(oks(&items).len(), 1, "{items:?}");
+}

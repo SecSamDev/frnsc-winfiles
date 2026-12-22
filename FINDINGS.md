@@ -18,7 +18,7 @@
 ## Findings
 
 - 2026-12-22: `TaskCache\Tasks\{GUID}\Hash` is the SHA-256 of the task file **without** its UTF-16
-  BOM. Checked against about 1,500 tasks on five hosts.
+  BOM. Checked against about 700 task files on four hosts.
 - 2026-12-22: the `Actions` (versions seen on those hosts) and `DynamicInfo` layouts decoded every
   task there without an error or a mismatch.
 - 2026-12-22: forensic-rs's catalog name fallback (`file_name_patterns`) turns `Tasks\**10` into the
@@ -29,3 +29,7 @@
 - 2026-12-22: the XP `INFO2` reader was checked on the NIST "Hacking Case" image: four entries, no
   errors, matching its answer key's count. Each recorded size is the `Dc<n>` file's length rounded
   up to 512 bytes.
+- 2026-12-22: paths from a filesystem walk can lack the `C:` that `resolve_dir` paths carry (seen
+  behind `ChRootFileSystem`), so never compare the two as strings. Until this was fixed every
+  standard task file was reported twice on real evidence, which synthetic `C:/` fixtures did not
+  show.

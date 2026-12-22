@@ -34,7 +34,7 @@ impl RecycleFormat {
     }
 }
 
-/// One deleted item.
+/// One deleted item. For `INFO2`, `size` is the space on disk rather than the file's length.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecycledItem {
     pub original_path: String,

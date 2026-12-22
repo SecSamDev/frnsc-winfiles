@@ -369,3 +369,25 @@ fn a_cancelled_run_stops_the_name_search() {
     let read = cancelled_reads(&RecycleBinParserFactory::new(), fs, "host");
     assert!(!read.iter().any(|r| r.contains("host/a/b")), "{read:?}");
 }
+
+/// INFO2 records the space the file took on disk, not its length.
+#[test]
+fn an_info2_size_is_not_reported_as_the_file_size() {
+    let rec = Rec {
+        path: r"C:\a.exe",
+        index: 1,
+        drive: 2,
+        removed: false,
+    };
+    let fs = InMemoryVirtualFileSystem::new()
+        .with_file("C:/RECYCLER/S-1-5-21-1/INFO2", info2(800, &[rec]))
+        .with_file("C:/RECYCLER/S-1-5-21-1/Dc1.exe", "x");
+    for items in run_both(fs) {
+        let record = oks(&items)[0];
+        assert!(record.field("file.size").is_none(), "{record:?}");
+        assert!(
+            record.field("recyclebin.size_on_disk").is_some(),
+            "{record:?}"
+        );
+    }
+}

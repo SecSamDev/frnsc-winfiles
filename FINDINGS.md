@@ -9,7 +9,6 @@
 ## Pending
 
 - `frnsc-pipeline` does not run these parsers yet (the maintainer has not decided).
-- The XP `INFO2` reader has only synthetic tests: the evidence store has no sample.
 - Path lists, one bin folder's listing and the two sides of the task join are held in memory
   (tasks bounded at 100,000, searches at 1,000,000 files; a bin folder's listing is not bounded).
 - `C:` is assumed as the system volume. The name searches run whenever the standard places hold
@@ -27,3 +26,6 @@
   the catalog. Unfixed upstream.
 - 2026-12-22: the version 1 `$I` reader was checked on three real Windows 7 era files, resident in
   their `$MFT`s: no errors, and a deleted folder's size agreed with the files listed inside it.
+- 2026-12-22: the XP `INFO2` reader was checked on the NIST "Hacking Case" image: four entries, no
+  errors, matching its answer key's count. Each recorded size is the `Dc<n>` file's length rounded
+  up to 512 bytes.

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use forensic_rs::dictionary;
 use forensic_rs::prelude::*;
 
-use super::{RecycledItem, read_i_file, read_info2};
+use super::{RecycleFormat, RecycledItem, read_i_file, read_info2};
 use crate::locate::{locate_files, read_bounded, resolve_dir, subdirectories, walk_files};
 
 /// The ForensicArtifacts definition of the Recycle Bin's metadata files.
@@ -24,6 +24,7 @@ pub const FIELDS: &[FieldSpec] = &[
     FieldSpec::optional(dictionary::FILE_PATH, FieldType::Text),
     FieldSpec::optional(dictionary::FILE_NAME, FieldType::Text),
     FieldSpec::optional(dictionary::FILE_SIZE, FieldType::U64),
+    FieldSpec::optional("recyclebin.size_on_disk", FieldType::U64),
     FieldSpec::optional(dictionary::USER_ID, FieldType::Text),
     FieldSpec::optional("recyclebin.content_path", FieldType::Text),
     FieldSpec::optional("recyclebin.format", FieldType::Text),
@@ -211,7 +212,13 @@ impl Run {
         let mut data = self.record(source, found_by, "file-deleted");
         let name = item.original_path.rsplit('\\').next().unwrap_or_default();
         data.set(dictionary::FILE_NAME, name.to_string());
-        data.set(dictionary::FILE_SIZE, item.size);
+        // `INFO2` records the space the file took, rounded up to the disk's unit: not its length.
+        match item.format {
+            RecycleFormat::Info2Ansi | RecycleFormat::Info2Unicode => {
+                data.set("recyclebin.size_on_disk", item.size)
+            }
+            _ => data.set(dictionary::FILE_SIZE, item.size),
+        }
         data.set("recyclebin.format", item.format.as_str());
         if let Some(deleted) = item.deleted {
             data.set(dictionary::TIMESTAMP, deleted);

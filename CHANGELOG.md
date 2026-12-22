@@ -24,3 +24,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   folder contents are ignored.
 - A cancelled run stops searching and reading; a search keeps at most 1,000,000 files and says
   when it stops there.
+- `INFO2` sizes are `recyclebin.size_on_disk`, not `file.size`: they are rounded to the disk's unit.

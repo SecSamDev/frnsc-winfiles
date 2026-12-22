@@ -43,6 +43,9 @@ Only the installation's own `C:\Windows\System32\Tasks` is compared with `TaskCa
 folders (`SysWOW64\Tasks`, `Windows.old`, a collection's own layout) are reported without
 comparison. When a source is missing, the run says which checks were skipped.
 
+`$I` records give the deleted file's length (`file.size`); `INFO2` only records the space it took
+on disk (`recyclebin.size_on_disk`).
+
 ## Not covered
 
 Deleted files' content, unallocated space, legacy `.job` tasks (each is an error), the `TaskCache`

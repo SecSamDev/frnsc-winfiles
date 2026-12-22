@@ -1,8 +1,12 @@
 //! Recycle Bin metadata: `$I` files (Vista and later) and `INFO2` (XP and earlier).
 
+mod parser;
+
 use forensic_rs::prelude::*;
 
 use crate::bytes::{Bytes, filetime, latin1z, utf16z};
+
+pub use parser::{DEFINITION, FIELDS, RecycleBinParserFactory};
 
 /// The path field of a version 1 `$I` file and the Unicode path of an `INFO2` record.
 const WIDE_PATH: usize = 520;

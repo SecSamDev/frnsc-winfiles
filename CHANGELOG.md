@@ -10,3 +10,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Readers for Recycle Bin `$I` (versions 1 and 2) and `INFO2` files.
+- `windows.recyclebin` parser.

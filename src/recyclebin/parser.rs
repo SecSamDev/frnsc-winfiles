@@ -1,0 +1,337 @@
+//! [`RecycleBinParserFactory`]: one record per item in the Recycle Bin.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use forensic_rs::dictionary;
+use forensic_rs::prelude::*;
+
+use super::{RecycledItem, read_i_file, read_info2};
+use crate::locate::{locate_files, read_bounded, walk_files};
+
+/// The ForensicArtifacts definition of the Recycle Bin's metadata files.
+pub const DEFINITION: &str = "WindowsRecycleBinMetadata";
+const BIN_ROOTS: [&str; 2] = [r"C:\$Recycle.Bin", r"C:\Recycler"];
+const MAX_DEPTH: u32 = 8;
+const MAX_I_FILE: u64 = 128 * 1024;
+const MAX_INFO2: u64 = 16 * 1024 * 1024;
+
+pub const FIELDS: &[FieldSpec] = &[
+    FieldSpec::required(dictionary::EVENT_ACTION, FieldType::Text),
+    FieldSpec::required(dictionary::ARTIFACT_PATH, FieldType::Text),
+    FieldSpec::required(dictionary::ARTIFACT_LOCATED_BY, FieldType::Text),
+    FieldSpec::optional(dictionary::TIMESTAMP, FieldType::Date),
+    FieldSpec::optional(dictionary::FILE_PATH, FieldType::Text),
+    FieldSpec::optional(dictionary::FILE_NAME, FieldType::Text),
+    FieldSpec::optional(dictionary::FILE_SIZE, FieldType::U64),
+    FieldSpec::optional(dictionary::USER_ID, FieldType::Text),
+    FieldSpec::optional("recyclebin.content_path", FieldType::Text),
+    FieldSpec::optional("recyclebin.format", FieldType::Text),
+    FieldSpec::optional("recyclebin.anomalies", FieldType::Array),
+    FieldSpec::optional(dictionary::ARTIFACT_DEFINITION, FieldType::Text),
+];
+
+/// Emits one record per deleted item, with `@timestamp` = when it was deleted. Content with no
+/// metadata (`orphan_content`) is a record without a path or a time.
+pub struct RecycleBinParserFactory {
+    descriptor: ParserDescriptor,
+}
+
+impl Default for RecycleBinParserFactory {
+    fn default() -> Self {
+        Self {
+            descriptor: ParserDescriptor::new(
+                "windows.recyclebin",
+                "Recycle Bin",
+                "Recycle Bin metadata ($I files and INFO2): what was deleted, when and by which SID",
+                env!("CARGO_PKG_VERSION"),
+            )
+            .with_artifacts(vec![Artifact::from(WindowsArtifacts::RecycleBin)])
+            .with_requirements(vec![Requirement::Artifact(ArtifactRef::from_static(
+                DEFINITION,
+            ))])
+            .with_fields(FIELDS),
+        }
+    }
+}
+
+impl RecycleBinParserFactory {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+/// `$I` and at least six more characters (`$I30` is an NTFS index), or `INFO2`.
+fn is_metadata(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    name.eq_ignore_ascii_case("INFO2")
+        || (name.len() >= 8 && name.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("$I")))
+}
+
+/// Whether the file is inside a deleted folder, where names mean nothing.
+fn in_deleted_folder(path: &str) -> bool {
+    let mut parts = path.split('/').rev();
+    parts.next();
+    parts.any(|p| {
+        p.get(..2).is_some_and(|x| x.eq_ignore_ascii_case("$R"))
+            && !p.eq_ignore_ascii_case("$Recycle.Bin")
+    })
+}
+
+/// The subdirectories of the bin roots: one per SID.
+fn bin_folders(fs: &dyn FileSystem, errors: &mut Vec<ForensicError>) -> Vec<String> {
+    let mut out = Vec::new();
+    for root in BIN_ROOTS {
+        let Ok(entries) = fs.read_dir(FPath::new(root)) else {
+            continue;
+        };
+        for entry in entries {
+            match entry {
+                Ok(e) if e.file_type == VFileType::Directory => out.push(e.path.to_string()),
+                Ok(_) => {}
+                Err(e) => errors.push(e),
+            }
+        }
+    }
+    out
+}
+
+fn own_search(fs: &dyn FileSystem) -> (Vec<(FPathBuf, FoundBy)>, Vec<ForensicError>) {
+    let mut errors = Vec::new();
+    let mut files = Vec::new();
+    for root in BIN_ROOTS {
+        if fs.metadata(FPath::new(root)).is_ok() {
+            files.extend(walk_files(fs, root, 2, is_metadata, &mut errors));
+        }
+    }
+    let mut found_by = FoundBy::Location;
+    if files.is_empty() {
+        files = walk_files(fs, "", MAX_DEPTH, is_metadata, &mut errors);
+        found_by = FoundBy::FileName;
+    }
+    (files.into_iter().map(|p| (p, found_by)).collect(), errors)
+}
+
+/// What one run needs to turn a folder into records, owned so that records stay lazy.
+struct Run {
+    fs: Arc<dyn FileSystem>,
+    host: String,
+    acquisition: Acquisition,
+    provenance: ProvenanceStore,
+    by_catalog: bool,
+}
+
+/// A folder's entries by lower-cased name: the stored path.
+type Listing = BTreeMap<String, FPathBuf>;
+
+fn list(fs: &dyn FileSystem, folder: &str, errors: &mut Vec<ForensicError>) -> Option<Listing> {
+    let entries = match fs.read_dir(FPath::new(folder)) {
+        Ok(entries) => entries,
+        Err(e) => {
+            errors.push(e.with_path(folder.to_string()));
+            return None;
+        }
+    };
+    let mut out = Listing::new();
+    let mut complete = true;
+    for entry in entries {
+        match entry {
+            Ok(e) => {
+                let name = e.path.as_path().file_name().unwrap_or_default();
+                out.insert(name.to_ascii_lowercase(), e.path.clone());
+            }
+            Err(e) => {
+                complete = false;
+                errors.push(e);
+            }
+        }
+    }
+    // A partial listing can't say that something is absent.
+    complete.then_some(out)
+}
+
+impl Run {
+    fn record(&self, source: &FPathBuf, found_by: FoundBy, action: &'static str) -> ForensicData {
+        let id = self
+            .provenance
+            .register_source(SourceKey::Path(source.to_string()))
+            .mint(self.acquisition, Recovery::Allocated);
+        let mut data =
+            ForensicData::new(&self.host, Artifact::from(WindowsArtifacts::RecycleBin), id);
+        data.set(dictionary::EVENT_ACTION, action);
+        data.set(dictionary::ARTIFACT_PATH, source.to_string());
+        data.set(dictionary::ARTIFACT_LOCATED_BY, found_by.as_str());
+        if self.by_catalog {
+            data.set(dictionary::ARTIFACT_DEFINITION, DEFINITION);
+        }
+        let sid = source
+            .as_str()
+            .rsplit('/')
+            .nth(1)
+            .filter(|p| p.starts_with("S-1-"));
+        if let Some(sid) = sid {
+            data.set(dictionary::USER_ID, sid.to_string());
+        }
+        data
+    }
+
+    fn item_record(
+        &self,
+        source: &FPathBuf,
+        found_by: FoundBy,
+        item: RecycledItem,
+        listing: Option<&Listing>,
+    ) -> ForensicData {
+        let mut data = self.record(source, found_by, "file-deleted");
+        let name = item.original_path.rsplit('\\').next().unwrap_or_default();
+        data.set(dictionary::FILE_NAME, name.to_string());
+        data.set(dictionary::FILE_SIZE, item.size);
+        data.set("recyclebin.format", item.format.as_str());
+        if let Some(deleted) = item.deleted {
+            data.set(dictionary::TIMESTAMP, deleted);
+        }
+        let content_name = match (item.index, item.drive) {
+            (Some(index), Some(drive)) if drive < 26 => {
+                let letter = char::from(b'a' + drive as u8);
+                let extension = name.rfind('.').map_or("", |at| &name[at..]);
+                Some(format!("d{letter}{index}{extension}").to_ascii_lowercase())
+            }
+            (Some(_), _) => None,
+            (None, _) => source
+                .as_path()
+                .file_name()
+                .and_then(|n| n.get(2..))
+                .map(|rest| format!("$r{}", rest.to_ascii_lowercase())),
+        };
+        data.set(dictionary::FILE_PATH, item.original_path);
+        let mut anomalies: Vec<Text> = Vec::new();
+        if let (Some(listing), Some(content_name)) = (listing, content_name) {
+            match listing.get(&content_name) {
+                Some(content) => data.set("recyclebin.content_path", content.to_string()),
+                None => anomalies.push(Text::Borrowed("content_missing")),
+            }
+        }
+        if item.removed {
+            anomalies.push(Text::Borrowed("removed_from_bin"));
+        }
+        set_anomalies(&mut data, anomalies);
+        data
+    }
+
+    /// The records of one bin folder: its metadata files, then content no `$I` accounts for.
+    fn folder(
+        &self,
+        folder: &str,
+        files: &[(FPathBuf, FoundBy)],
+    ) -> Vec<ForensicResult<ForensicData>> {
+        let mut errors = Vec::new();
+        let listing = list(self.fs.as_ref(), folder, &mut errors);
+        let mut out: Vec<ForensicResult<ForensicData>> = errors.into_iter().map(Err).collect();
+        for (path, found_by) in files {
+            let is_info2 = path
+                .as_path()
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("INFO2"));
+            let max = if is_info2 { MAX_INFO2 } else { MAX_I_FILE };
+            let bytes = match read_bounded(self.fs.as_ref(), path.as_path(), max) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    out.push(Err(e));
+                    continue;
+                }
+            };
+            let items = if is_info2 {
+                read_info2(&bytes)
+            } else {
+                read_i_file(&bytes).map(|item| vec![Ok(item)])
+            };
+            match items {
+                Ok(items) => out.extend(items.into_iter().map(|item| match item {
+                    Ok(item) => Ok(self.item_record(path, *found_by, item, listing.as_ref())),
+                    Err(e) => Err(e.with_path(path.clone())),
+                })),
+                Err(e) => out.push(Err(e.with_path(path.clone()))),
+            }
+        }
+        let found_by = files.first().map_or(FoundBy::Location, |f| f.1);
+        for (name, path) in listing.iter().flatten() {
+            let Some(rest) = name.strip_prefix("$r") else {
+                continue;
+            };
+            if listing
+                .as_ref()
+                .is_some_and(|l| l.contains_key(&format!("$i{rest}")))
+            {
+                continue;
+            }
+            let mut data = self.record(path, found_by, "recycled-content");
+            data.set("recyclebin.content_path", path.to_string());
+            set_anomalies(&mut data, vec![Text::Borrowed("orphan_content")]);
+            out.push(Ok(data));
+        }
+        out
+    }
+}
+
+fn set_anomalies(data: &mut ForensicData, anomalies: Vec<Text>) {
+    if !anomalies.is_empty() {
+        data.insert(
+            Text::Borrowed("recyclebin.anomalies"),
+            Field::Array(anomalies),
+        );
+    }
+}
+
+impl ArtifactParserFactory for RecycleBinParserFactory {
+    fn descriptor(&self) -> &ParserDescriptor {
+        &self.descriptor
+    }
+
+    fn can_parse(&self, ctx: &ParseContext<'_>) -> bool {
+        ctx.vfs().is_some()
+    }
+
+    fn open(&self, ctx: &ParseContext<'_>) -> ForensicResult<ParserRun> {
+        let fs = ctx.vfs().ok_or_else(|| {
+            ForensicError::missing_data(
+                "FileSystem source required",
+                CompactString::const_new("RecycleBinParserFactory"),
+            )
+        })?;
+        let located = locate_files(ctx, fs.as_ref(), DEFINITION, own_search)?;
+        let mut errors = located.errors;
+        let mut folders: BTreeMap<String, Vec<(FPathBuf, FoundBy)>> = BTreeMap::new();
+        for (path, found_by) in located.files {
+            if !is_metadata(path.as_str()) || in_deleted_folder(path.as_str()) {
+                continue;
+            }
+            let folder = path
+                .as_path()
+                .parent()
+                .map(|p| p.to_string())
+                .unwrap_or_default();
+            folders.entry(folder).or_default().push((path, found_by));
+        }
+        for folder in bin_folders(fs.as_ref(), &mut errors) {
+            folders.entry(folder).or_default();
+        }
+        let run = Run {
+            fs: fs.clone(),
+            host: ctx.host().to_string(),
+            acquisition: ctx.acquisition(),
+            provenance: ctx.provenance_store().clone(),
+            by_catalog: located.by_catalog,
+        };
+        let cancellation = ctx.cancellation().clone();
+        let records = folders
+            .into_iter()
+            .flat_map(move |(folder, files)| run.folder(&folder, &files));
+        Ok(ParserRun::pull(
+            errors
+                .into_iter()
+                .map(Err)
+                .chain(records)
+                .take_while(move |_| !cancellation.is_cancelled()),
+        ))
+    }
+}

@@ -1,6 +1,68 @@
 #![allow(dead_code)]
 //! Synthetic fixtures.
 
+use std::sync::Arc;
+
+use forensic_rs::prelude::*;
+use forensic_rs::utils::testing::{assert_records_conform, collect_run};
+
+/// A catalog holding one file definition, restated from ForensicArtifacts.
+pub fn catalog(name: &'static str, paths: &'static [&'static str]) -> Arc<dyn ArtifactCatalog> {
+    use std::borrow::Cow;
+    let def = ArtifactDefinition {
+        name: Cow::Borrowed(name),
+        aliases: Cow::Borrowed(&[]),
+        doc: Cow::Borrowed(""),
+        sources: Cow::Owned(vec![SourceEntry {
+            source: ArtifactSource::File {
+                paths: Cow::Owned(paths.iter().map(|p| Cow::Borrowed(*p)).collect()),
+                separator: Separator::Backslash,
+            },
+            supported_os: Cow::Borrowed(&[]),
+        }]),
+        supported_os: Cow::Borrowed(&[Os::Windows]),
+        urls: Cow::Borrowed(&[]),
+    };
+    Arc::new(SliceCatalog::new(vec![def]).unwrap())
+}
+
+/// Runs a parser over `sources`, checking its records against its declared fields.
+pub fn run(
+    parser: &dyn ArtifactParserFactory,
+    sources: TriageSources,
+) -> Vec<ForensicResult<ForensicData>> {
+    let triage = TriageContext::new("HOST", "t");
+    let cancellation = CancellationToken::new();
+    let ctx = ParseContext::new(&sources, &triage, &cancellation);
+    assert!(parser.can_parse(&ctx));
+    let items = collect_run(parser.open(&ctx).unwrap()).unwrap();
+    let records: Vec<&ForensicData> = items.iter().filter_map(|r| r.as_ref().ok()).collect();
+    if !records.is_empty() {
+        assert_records_conform(parser.descriptor(), records);
+    }
+    items
+}
+
+pub fn oks(items: &[ForensicResult<ForensicData>]) -> Vec<&ForensicData> {
+    items.iter().filter_map(|r| r.as_ref().ok()).collect()
+}
+
+pub fn errs(items: &[ForensicResult<ForensicData>]) -> Vec<&ForensicError> {
+    items.iter().filter_map(|r| r.as_ref().err()).collect()
+}
+
+pub fn string_of<'a>(record: &'a ForensicData, field: &'static str) -> Option<&'a str> {
+    record.field_as_str(field)
+}
+
+/// The strings of an array field; empty when absent.
+pub fn list(record: &ForensicData, field: &'static str) -> Vec<String> {
+    match record.field(field) {
+        Some(Field::Array(values)) => values.iter().map(|v| v.to_string()).collect(),
+        _ => Vec::new(),
+    }
+}
+
 pub const T: u64 = 133_514_430_230_000_000;
 
 pub fn utf16(s: &str) -> Vec<u8> {

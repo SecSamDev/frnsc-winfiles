@@ -1,8 +1,12 @@
 mod common;
 
+use std::sync::Arc;
+
 use common::*;
+use forensic_rs::dictionary;
 use forensic_rs::prelude::*;
-use frnsc_winfiles::recyclebin::{RecycleFormat, read_i_file, read_info2};
+use forensic_rs::utils::testing::InMemoryVirtualFileSystem;
+use frnsc_winfiles::recyclebin::{RecycleBinParserFactory, RecycleFormat, read_i_file, read_info2};
 
 #[test]
 fn reads_both_i_versions() {
@@ -86,4 +90,171 @@ fn info2_bad_record_size_and_truncated_tail_are_errors() {
     assert_eq!(items.len(), 2);
     assert!(items[0].is_ok() && items[1].is_err());
     assert!(read_info2(&bytes[..19]).is_err());
+}
+
+const BIN: &str = "C:/$Recycle.Bin/S-1-5-21-1-2-3-1001";
+
+/// Each test runs twice: with the catalog definition and with the parser's own search.
+fn run_both(fs: InMemoryVirtualFileSystem) -> [Vec<ForensicResult<ForensicData>>; 2] {
+    let fs: Arc<dyn FileSystem> = Arc::new(fs);
+    let definition = catalog(
+        "WindowsRecycleBinMetadata",
+        &[r"\$Recycle.Bin\*\$I*", r"\Recycler\*\INFO2"],
+    );
+    let parser = RecycleBinParserFactory::new();
+    [
+        run(&parser, TriageSources::builder().vfs(fs.clone()).build()),
+        run(
+            &parser,
+            TriageSources::builder().vfs(fs).catalog(definition).build(),
+        ),
+    ]
+}
+
+#[test]
+fn one_record_per_item_with_sid_and_content() {
+    let fs = InMemoryVirtualFileSystem::new()
+        .with_file(
+            format!("{BIN}/$IAAAAAA.txt"),
+            i_v2(r"C:\Users\a\secret.txt", 9, T),
+        )
+        .with_file(format!("{BIN}/$RAAAAAA.txt"), "123456789");
+    for items in run_both(fs) {
+        assert!(errs(&items).is_empty(), "{items:?}");
+        let records = oks(&items);
+        assert_eq!(records.len(), 1);
+        let r = records[0];
+        assert_eq!(
+            string_of(r, dictionary::FILE_PATH),
+            Some(r"C:\Users\a\secret.txt")
+        );
+        assert_eq!(string_of(r, dictionary::FILE_NAME), Some("secret.txt"));
+        assert_eq!(r.field(dictionary::FILE_SIZE), Some(&Field::U64(9)));
+        assert_eq!(
+            string_of(r, dictionary::USER_ID),
+            Some("S-1-5-21-1-2-3-1001")
+        );
+        assert_eq!(string_of(r, dictionary::EVENT_ACTION), Some("file-deleted"));
+        assert_eq!(string_of(r, "recyclebin.format"), Some("i_v2"));
+        assert!(
+            string_of(r, "recyclebin.content_path")
+                .unwrap()
+                .ends_with("$RAAAAAA.txt")
+        );
+        assert!(r.field(dictionary::TIMESTAMP).is_some());
+        assert!(list(r, "recyclebin.anomalies").is_empty());
+    }
+}
+
+#[test]
+fn missing_and_orphan_content_are_facts() {
+    let fs = InMemoryVirtualFileSystem::new()
+        .with_file(format!("{BIN}/$IAAAAAA.txt"), i_v2(r"C:\a.txt", 1, T))
+        .with_file(format!("{BIN}/$RBBBBBB.doc"), "x")
+        // A SID folder with content and no index at all.
+        .with_file("C:/$Recycle.Bin/S-1-5-18/$RCCCCCC.exe", "x");
+    for items in run_both(fs) {
+        let records = oks(&items);
+        assert_eq!(records.len(), 3, "{items:?}");
+        let by_anomaly = |name: &str| {
+            records
+                .iter()
+                .filter(|r| list(r, "recyclebin.anomalies") == [name])
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(by_anomaly("content_missing").len(), 1);
+        let orphans = by_anomaly("orphan_content");
+        assert_eq!(orphans.len(), 2);
+        for r in orphans {
+            assert!(r.field(dictionary::TIMESTAMP).is_none());
+            assert!(r.field(dictionary::FILE_PATH).is_none());
+            assert_eq!(
+                string_of(r, dictionary::EVENT_ACTION),
+                Some("recycled-content")
+            );
+        }
+    }
+}
+
+#[test]
+fn desktop_ini_index_streams_and_folder_contents_are_ignored() {
+    let fs = InMemoryVirtualFileSystem::new()
+        .with_file(format!("{BIN}/desktop.ini"), "x")
+        .with_file(format!("{BIN}/$IBBBBBB"), i_v2(r"C:\dir", 4, T))
+        .with_file(format!("{BIN}/$RBBBBBB/inner/$IZZZZZZ.txt"), "not an index")
+        .with_file("C:/$Extend/$I30", "ntfs index");
+    for items in run_both(fs) {
+        assert!(errs(&items).is_empty(), "{items:?}");
+        assert_eq!(oks(&items).len(), 1, "{items:?}");
+    }
+}
+
+#[test]
+fn a_broken_file_is_one_err_and_the_rest_go_on() {
+    let fs = InMemoryVirtualFileSystem::new()
+        .with_file(format!("{BIN}/$IAAAAAA.txt"), "abc")
+        .with_file(format!("{BIN}/$IBBBBBB.txt"), i_v2(r"C:\b.txt", 1, T));
+    for items in run_both(fs) {
+        assert_eq!(errs(&items).len(), 1, "{items:?}");
+        assert_eq!(oks(&items).len(), 1);
+    }
+}
+
+#[test]
+fn info2_entries_become_records() {
+    let dir = "C:/Recycler/S-1-5-21-9-9-9-500";
+    let rec = |path, index| Rec {
+        path,
+        index,
+        drive: 2,
+        removed: false,
+    };
+    let fs = InMemoryVirtualFileSystem::new()
+        .with_file(
+            format!("{dir}/INFO2"),
+            info2(800, &[rec(r"C:\one.txt", 1), rec(r"C:\two.txt", 2)]),
+        )
+        .with_file(format!("{dir}/Dc1.txt"), "x");
+    for items in run_both(fs) {
+        let records = oks(&items);
+        assert_eq!(records.len(), 2, "{items:?}");
+        assert!(
+            string_of(records[0], "recyclebin.content_path")
+                .unwrap()
+                .ends_with("Dc1.txt")
+        );
+        assert!(list(records[0], "recyclebin.anomalies").is_empty());
+        assert_eq!(
+            list(records[1], "recyclebin.anomalies"),
+            ["content_missing"]
+        );
+        assert_eq!(
+            string_of(records[0], dictionary::USER_ID),
+            Some("S-1-5-21-9-9-9-500")
+        );
+    }
+}
+
+#[test]
+fn an_oversized_i_file_is_a_limit_error() {
+    let fs = InMemoryVirtualFileSystem::new()
+        .with_file(format!("{BIN}/$IAAAAAA.txt"), vec![0u8; 128 * 1024 + 1]);
+    for items in run_both(fs) {
+        assert!(oks(&items).is_empty());
+        assert!(errs(&items)[0].limit().is_some(), "{items:?}");
+    }
+}
+
+#[test]
+fn a_collection_in_its_own_layout_is_found_by_name() {
+    let fs = InMemoryVirtualFileSystem::new()
+        .with_file("host/files/bin/$IAAAAAA.txt", i_v2(r"C:\a.txt", 1, T));
+    for items in run_both(fs) {
+        let records = oks(&items);
+        assert_eq!(records.len(), 1, "{items:?}");
+        assert_eq!(
+            string_of(records[0], dictionary::ARTIFACT_LOCATED_BY),
+            Some("file_name")
+        );
+    }
 }

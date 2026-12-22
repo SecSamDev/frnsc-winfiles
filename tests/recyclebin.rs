@@ -391,3 +391,33 @@ fn an_info2_size_is_not_reported_as_the_file_size() {
         );
     }
 }
+
+#[test]
+fn a_windows_volume_is_not_searched_by_name() {
+    let fs = InMemoryVirtualFileSystem::new()
+        .with_file("C:/Windows/notepad.exe", "x")
+        .with_file("C:/backup/$IAAAAAA.txt", i_v2(r"C:\a.txt", 1, T));
+    let items = run(
+        &RecycleBinParserFactory::new(),
+        TriageSources::builder().vfs(Arc::new(fs)).build(),
+    );
+    assert!(items.is_empty(), "{items:?}");
+}
+
+#[test]
+fn the_fat_recycled_folder_is_a_standard_place() {
+    let rec = Rec {
+        path: r"C:\a.exe",
+        index: 1,
+        drive: 2,
+        removed: false,
+    };
+    let fs = InMemoryVirtualFileSystem::new()
+        .with_file("C:/WINDOWS/notepad.exe", "x")
+        .with_file("C:/Recycled/INFO2", info2(800, &[rec]))
+        .with_file("C:/Recycled/Dc1.exe", "x");
+    for items in run_both(fs) {
+        assert_eq!(oks(&items).len(), 1, "{items:?}");
+        assert!(errs(&items).is_empty(), "{items:?}");
+    }
+}

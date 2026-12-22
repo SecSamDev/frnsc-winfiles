@@ -238,3 +238,26 @@ fn a_cancelled_run_stops_the_name_search() {
     let read = cancelled_reads(&PowerShellHistoryParserFactory::new(), fs, "host");
     assert!(!read.iter().any(|r| r.contains("host/a/b")), "{read:?}");
 }
+
+#[test]
+fn a_windows_volume_is_not_searched_by_name() {
+    let fs = InMemoryVirtualFileSystem::new()
+        .with_file("C:/Windows/notepad.exe", "x")
+        .with_file("C:/backup/PSReadLine/x_history.txt", "one\n");
+    let items = run(
+        &PowerShellHistoryParserFactory::new(),
+        TriageSources::builder().vfs(Arc::new(fs)).build(),
+    );
+    assert!(items.is_empty(), "{items:?}");
+}
+
+#[test]
+fn histories_of_a_previous_installation_are_read() {
+    let tail = "AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt";
+    let fs = InMemoryVirtualFileSystem::new()
+        .with_file("C:/Windows/notepad.exe", "x")
+        .with_file(format!("C:/Windows.old/Users/bob/{tail}"), "old\n");
+    for items in run_both(fs) {
+        assert_eq!(oks(&items).len(), 1, "{items:?}");
+    }
+}

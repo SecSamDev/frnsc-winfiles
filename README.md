@@ -46,6 +46,14 @@ comparison. When a source is missing, the run says which checks were skipped.
 `$I` records give the deleted file's length (`file.size`); `INFO2` only records the space it took
 on disk (`recyclebin.size_on_disk`).
 
+## Where it looks
+
+The Windows volume must be presented as `C:`, as the registry reader expects. When the source has
+`C:\Windows`, only the standard places are read, including `Windows.old`: a history, `$I` file or
+task copied into some other folder is not found. Any other source is taken for a collection with
+its own layout and searched by name. A run with an artifact catalog also searches as the catalog
+says. Of two Windows installations on one volume, only `C:\Windows` is compared with a registry.
+
 ## Not covered
 
 Deleted files' content, unallocated space, legacy `.job` tasks (each is an error), the `TaskCache`
@@ -55,7 +63,7 @@ Deleted files' content, unallocated space, legacy `.job` tasks (each is an error
 
 `$I` 128 KiB, `INFO2` 16 MiB, history 256 MiB (64 KiB per command), task file 1 MiB and 64 XML
 levels, 100,000 tasks, 1,000,000 files per
-search.
+search or bin folder.
 
 ## Testing
 

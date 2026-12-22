@@ -55,7 +55,7 @@ pub(crate) fn locate_files(
 }
 
 /// The most files one search keeps: the list is what grows with the evidence.
-const MAX_FOUND: usize = 1_000_000;
+pub(crate) const MAX_FOUND: usize = 1_000_000;
 
 /// Every file under `root` that `wanted` accepts, with the listing errors met. Stops when the
 /// run is cancelled.
@@ -144,6 +144,12 @@ pub(crate) fn resolve_dir(fs: &dyn FileSystem, root: &str, names: &[&str]) -> Op
             })?;
     }
     Some(at)
+}
+
+/// Whether the source is a Windows volume, whose artifacts are in their standard places.
+/// Anything else is a collection with its own layout, to be searched by name.
+pub(crate) fn is_windows_volume(fs: &dyn FileSystem) -> bool {
+    resolve_dir(fs, "C:", &["Windows"]).is_some()
 }
 
 /// The whole file, unless it is larger than `max` bytes.

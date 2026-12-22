@@ -345,12 +345,11 @@ fn other_trees_are_reported_not_compared() {
         (&format!("{TASKS}/Updater"), xml.clone()),
         ("C:/Windows/SysWOW64/Tasks/Wow", xml.clone()),
         ("C:/Windows.old/Windows/System32/Tasks/Old", xml.clone()),
-        ("host/C/Windows/System32/Tasks/Copy", xml.clone()),
     ]);
     let items = parse(Some(fs), Some(Reg::of(&xml).registry()));
     assert!(errs(&items).is_empty(), "{items:?}");
-    assert_eq!(oks(&items).len(), 4, "{items:?}");
-    for path in [r"\Updater", r"\Wow", r"\Old", r"\Copy"] {
+    assert_eq!(oks(&items).len(), 3, "{items:?}");
+    for path in [r"\Updater", r"\Wow", r"\Old"] {
         assert!(anomalies(&items, path).is_empty(), "{path}");
     }
     assert_eq!(list(task(&items, r"\Wow"), "task.sources"), ["xml"]);
@@ -505,4 +504,21 @@ fn a_cancelled_run_stops_reading_task_files() {
         1,
         "{read:?}"
     );
+}
+
+#[test]
+fn a_windows_volume_reports_its_other_task_folders_and_no_stray_ones() {
+    let xml = healthy_xml();
+    let fs = files(&[
+        ("C:/Windows/SysWOW64/Tasks/wow", xml.clone()),
+        ("C:/Windows.old/Windows/System32/Tasks/old", xml.clone()),
+        ("C:/backup/Windows/System32/Tasks/stray", xml),
+    ]);
+    let items = parse(Some(fs), None);
+    let mut paths: Vec<_> = oks(&items)
+        .iter()
+        .map(|r| string_of(r, "task.path").unwrap().to_string())
+        .collect();
+    paths.sort();
+    assert_eq!(paths, [r"\old", r"\wow"], "{items:?}");
 }

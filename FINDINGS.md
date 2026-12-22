@@ -9,11 +9,11 @@
 ## Pending
 
 - `frnsc-pipeline` does not run these parsers yet (the maintainer has not decided).
-- Path lists, one bin folder's listing and the two sides of the task join are held in memory
-  (tasks bounded at 100,000, searches at 1,000,000 files; a bin folder's listing is not bounded).
-- `C:` is assumed as the system volume. The name searches run whenever the standard places hold
-  nothing, which scans the whole source even on a clean host. UTF-16 history without a BOM is only
-  recognised when its first two characters are Latin-1.
+- Path lists and the two sides of the task join are held in memory (tasks bounded at 100,000,
+  searches and bin folder listings at 1,000,000 files).
+- `C:` is assumed as the system volume: whatever opens the evidence has to mount it so (settle
+  when the pipeline runs these parsers).
+- UTF-16 history without a BOM is only recognised when its first two characters are Latin-1.
 
 ## Findings
 

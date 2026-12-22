@@ -7,11 +7,15 @@ use forensic_rs::dictionary;
 use forensic_rs::prelude::*;
 
 use super::{RecycleFormat, RecycledItem, read_i_file, read_info2};
-use crate::locate::{locate_files, read_bounded, resolve_dir, subdirectories, walk_files};
+use crate::locate::{
+    MAX_FOUND, is_windows_volume, locate_files, read_bounded, resolve_dir, subdirectories,
+    walk_files,
+};
 
 /// The ForensicArtifacts definition of the Recycle Bin's metadata files.
 pub const DEFINITION: &str = "WindowsRecycleBinMetadata";
-const BIN_ROOTS: [&str; 2] = ["$Recycle.Bin", "Recycler"];
+// `Recycled` is XP and earlier on FAT.
+const BIN_ROOTS: [&str; 3] = ["$Recycle.Bin", "Recycler", "Recycled"];
 const MAX_DEPTH: u32 = 8;
 const MAX_I_FILE: u64 = 128 * 1024;
 const MAX_INFO2: u64 = 16 * 1024 * 1024;
@@ -132,7 +136,7 @@ fn own_search(
         ));
     }
     let mut found_by = FoundBy::Location;
-    if files.is_empty() {
+    if files.is_empty() && !is_windows_volume(fs) {
         files = walk_files(fs, "", MAX_DEPTH, is_metadata, cancellation, &mut errors);
         found_by = FoundBy::FileName;
     }
@@ -152,6 +156,15 @@ struct Run {
 type Listing = BTreeMap<String, FPathBuf>;
 
 fn list(fs: &dyn FileSystem, folder: &str, errors: &mut Vec<ForensicError>) -> Option<Listing> {
+    list_capped(fs, folder, MAX_FOUND, errors)
+}
+
+fn list_capped(
+    fs: &dyn FileSystem,
+    folder: &str,
+    max: usize,
+    errors: &mut Vec<ForensicError>,
+) -> Option<Listing> {
     let entries = match fs.read_dir(FPath::new(folder)) {
         Ok(entries) => entries,
         Err(e) => {
@@ -163,6 +176,20 @@ fn list(fs: &dyn FileSystem, folder: &str, errors: &mut Vec<ForensicError>) -> O
     let mut complete = true;
     for entry in entries {
         match entry {
+            Ok(_) if out.len() >= max => {
+                errors.push(
+                    ForensicError::limit_exceeded(
+                        "recyclebin.folder",
+                        LimitExceeded::EntriesPerContainer {
+                            at: max as u64 + 1,
+                            max: max as u64,
+                        },
+                    )
+                    .with_path(folder.to_string()),
+                );
+                complete = false;
+                break;
+            }
             Ok(e) => {
                 let name = e.path.as_path().file_name().unwrap_or_default();
                 out.insert(name.to_ascii_lowercase(), e.path.clone());
@@ -387,5 +414,26 @@ impl ArtifactParserFactory for RecycleBinParserFactory {
                 .chain(records)
                 .take_while(move |_| !cancellation.is_cancelled()),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use forensic_rs::utils::testing::InMemoryVirtualFileSystem;
+
+    use super::*;
+
+    #[test]
+    fn a_folder_past_the_limit_says_so_and_claims_nothing() {
+        let mut fs = InMemoryVirtualFileSystem::new();
+        for name in ["a", "b", "c"] {
+            fs.add_file(format!("d/{name}"), "x");
+        }
+        let mut errors = Vec::new();
+        assert!(list_capped(&fs, "d", 2, &mut errors).is_none());
+        assert!(errors.iter().any(|e| e.limit().is_some()), "{errors:?}");
+        errors.clear();
+        assert_eq!(list_capped(&fs, "d", 3, &mut errors).unwrap().len(), 3);
+        assert!(errors.is_empty());
     }
 }

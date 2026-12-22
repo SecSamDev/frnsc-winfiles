@@ -7,7 +7,7 @@ use forensic_rs::dictionary;
 use forensic_rs::prelude::*;
 
 use super::{HistoryCommand, HistoryReader, MAX_FILE};
-use crate::locate::{locate_files, resolve_dir, subdirectories, walk_files};
+use crate::locate::{is_windows_volume, locate_files, resolve_dir, subdirectories, walk_files};
 
 /// The ForensicArtifacts definition of the console host's history.
 pub const DEFINITION: &str = "WindowsPowerShellHistory";
@@ -104,18 +104,18 @@ fn profile_histories(
 ) -> Vec<FPathBuf> {
     let mut out = Vec::new();
     let mut profiles: Vec<FPathBuf> = Vec::new();
-    for parent in [&["Users"][..], &["Windows", "ServiceProfiles"][..]] {
-        if let Some(parent) = resolve_dir(fs, "C:", parent) {
-            profiles.extend(subdirectories(fs, parent.as_str(), errors));
+    // The installation and the one an upgrade left behind.
+    for base in [&[][..], &["Windows.old"][..]] {
+        let below = |names: &[&str]| resolve_dir(fs, "C:", &[base, names].concat());
+        for names in [&["Users"][..], &["Windows", "ServiceProfiles"][..]] {
+            if let Some(parent) = below(names) {
+                profiles.extend(subdirectories(fs, parent.as_str(), errors));
+            }
         }
-    }
-    // SYSTEM's profile, 64 and 32 bit.
-    for system in ["System32", "SysWOW64"] {
-        profiles.extend(resolve_dir(
-            fs,
-            "C:",
-            &["Windows", system, "config", "systemprofile"],
-        ));
+        // SYSTEM's profile, 64 and 32 bit.
+        for system in ["System32", "SysWOW64"] {
+            profiles.extend(below(&["Windows", system, "config", "systemprofile"]));
+        }
     }
     for user in profiles {
         if let Some(folder) = resolve_dir(fs, user.as_str(), &HISTORY_DIR) {
@@ -272,7 +272,7 @@ impl ArtifactParserFactory for PowerShellHistoryParserFactory {
         }
         // Nothing in a profile: a collection with its own layout, which the catalog's name
         // search only covers for the console host.
-        if no_profile_history {
+        if no_profile_history && !is_windows_volume(fs.as_ref()) {
             for path in walk_files(
                 fs.as_ref(),
                 "",

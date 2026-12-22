@@ -10,7 +10,7 @@ use super::{
     FoundFile, JoinedTask, StandardTree, TaskAction, TaskAnomaly, join, parse_task_xml,
     read_task_cache,
 };
-use crate::locate::{read_bounded, resolve_dir};
+use crate::locate::{is_windows_volume, read_bounded, resolve_dir};
 
 /// Deep enough for `<collection>/<host>/C/Windows.old/Windows/System32/Tasks`.
 const SEARCH_DEPTH: u32 = 10;
@@ -210,6 +210,13 @@ fn task_folders(
     out
 }
 
+/// The task folders of a Windows volume besides its own `System32\Tasks`.
+const OTHER_TASK_FOLDERS: [&[&str]; 3] = [
+    &["Windows", "SysWOW64", "Tasks"],
+    &["Windows.old", "Windows", "System32", "Tasks"],
+    &["Windows.old", "Windows", "SysWOW64", "Tasks"],
+];
+
 /// Each legacy `.job` task, which this parser does not read.
 fn job_files(fs: &dyn FileSystem, errors: &mut Vec<ForensicError>) {
     let Some(folder) = resolve_dir(fs, "C:", &["Windows", "Tasks"]) else {
@@ -245,7 +252,15 @@ fn collect(
         tree.present = true;
         out.tree(fs, folder.as_path(), "", 0, true, &mut tree.unlisted);
     }
-    let folders = task_folders(fs, cancellation, &mut out.errors);
+    // A Windows volume is read where Windows keeps tasks; anything else is searched.
+    let folders = if is_windows_volume(fs) {
+        OTHER_TASK_FOLDERS
+            .iter()
+            .filter_map(|names| resolve_dir(fs, "C:", names))
+            .collect()
+    } else {
+        task_folders(fs, cancellation, &mut out.errors)
+    };
     for folder in folders {
         let is_standard = standard
             .as_ref()

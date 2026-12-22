@@ -14,3 +14,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - PSReadLine history reader and `windows.powershell.history` parser.
 - Scheduled task XML reader.
 - `TaskCache` reader: `Actions`, `DynamicInfo` and the `Tree`/`Tasks` keys.
+- `windows.scheduled_tasks` parser: joins the task files with `TaskCache` and flags hidden,
+  unregistered and tampered tasks.

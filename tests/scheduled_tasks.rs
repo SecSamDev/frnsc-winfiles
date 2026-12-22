@@ -1,0 +1,376 @@
+mod common;
+
+use std::sync::Arc;
+
+use common::*;
+use forensic_rs::dictionary;
+use forensic_rs::prelude::testing::TestingRegistry;
+use forensic_rs::prelude::*;
+use forensic_rs::utils::testing::InMemoryVirtualFileSystem;
+use frnsc_winfiles::tasks::{
+    FoundFile, ScheduledTasksParserFactory, StandardTree, TaskAnomaly, join, parse_task_xml,
+    read_task_cache,
+};
+use sha2::{Digest, Sha256};
+
+const TASKS: &str = "C:/Windows/System32/Tasks";
+const GUID: &str = "{11111111-1111-1111-1111-111111111111}";
+
+fn xml(actions: &str) -> Vec<u8> {
+    format!(
+        "<Task><RegistrationInfo><Author>me</Author><Date>2020-01-01T00:00:00</Date></RegistrationInfo>\
+         <Settings><Hidden>true</Hidden></Settings><Actions>{actions}</Actions></Task>"
+    )
+    .into_bytes()
+}
+
+fn exec(command: &str) -> String {
+    format!("<Exec><Command>{command}</Command></Exec>")
+}
+
+fn healthy_xml() -> Vec<u8> {
+    xml(&exec("a.exe"))
+}
+
+/// The registry's side of the task `\Name`, matching `xml`.
+struct Reg {
+    path: &'static str,
+    guid: &'static str,
+    command: &'static str,
+    hash: Vec<u8>,
+    index: u32,
+    sd: bool,
+}
+
+impl Reg {
+    fn of(xml: &[u8]) -> Self {
+        Self {
+            path: r"\Updater",
+            guid: GUID,
+            command: "a.exe",
+            hash: Sha256::digest(xml).to_vec(),
+            index: 3,
+            sd: true,
+        }
+    }
+
+    fn tree(&self, reg: &mut TestingRegistry) {
+        let key = format!(r"{TASK_CACHE}\Tree{}", self.path);
+        reg.add_value(&key, "Id", RegValue::new_sz(self.guid));
+        reg.add_value(&key, "Index", RegValue::DWord(self.index));
+        if self.sd {
+            reg.add_value(&key, "SD", RegValue::Binary(vec![1]));
+        }
+    }
+
+    fn task(&self, reg: &mut TestingRegistry) {
+        let key = format!(r"{TASK_CACHE}\Tasks\{}", self.guid);
+        reg.add_value(&key, "Path", RegValue::new_sz(self.path));
+        let actions = actions(3, &[exec_action(3, self.command, "")]);
+        reg.add_value(&key, "Actions", RegValue::Binary(actions));
+        reg.add_value(
+            &key,
+            "DynamicInfo",
+            RegValue::Binary(dynamic_info(T, T + 1, T + 2)),
+        );
+        reg.add_value(&key, "Hash", RegValue::Binary(self.hash.clone()));
+    }
+
+    fn registry(&self) -> TestingRegistry {
+        let mut reg = empty_cache();
+        self.tree(&mut reg);
+        self.task(&mut reg);
+        reg
+    }
+}
+
+fn empty_cache() -> TestingRegistry {
+    let mut reg = TestingRegistry::empty();
+    reg.add_key(&format!(r"{TASK_CACHE}\Tree"));
+    reg.add_key(&format!(r"{TASK_CACHE}\Tasks"));
+    reg
+}
+
+fn files(entries: &[(&str, Vec<u8>)]) -> InMemoryVirtualFileSystem {
+    let mut fs = InMemoryVirtualFileSystem::new();
+    for (path, bytes) in entries {
+        fs.add_file(*path, bytes.clone());
+    }
+    fs
+}
+
+fn one_file(bytes: Vec<u8>) -> InMemoryVirtualFileSystem {
+    files(&[(&format!("{TASKS}/Updater"), bytes)])
+}
+
+fn parse(
+    fs: Option<InMemoryVirtualFileSystem>,
+    reg: Option<TestingRegistry>,
+) -> Vec<ForensicResult<ForensicData>> {
+    let mut sources = TriageSources::builder();
+    if let Some(fs) = fs {
+        sources = sources.vfs(Arc::new(fs));
+    }
+    if let Some(reg) = reg {
+        sources = sources.registry(Arc::new(reg));
+    }
+    run(&ScheduledTasksParserFactory::new(), sources.build())
+}
+
+fn task<'a>(items: &'a [ForensicResult<ForensicData>], path: &str) -> &'a ForensicData {
+    let found: Vec<_> = oks(items)
+        .into_iter()
+        .filter(|r| string_of(r, "task.path") == Some(path))
+        .collect();
+    assert_eq!(found.len(), 1, "{path}: {items:?}");
+    found[0]
+}
+
+fn anomalies(items: &[ForensicResult<ForensicData>], path: &str) -> Vec<String> {
+    list(task(items, path), "task.anomalies")
+}
+
+#[test]
+fn a_healthy_task_is_one_record_with_both_sources() {
+    let xml = healthy_xml();
+    let items = parse(Some(one_file(xml.clone())), Some(Reg::of(&xml).registry()));
+    assert!(errs(&items).is_empty(), "{items:?}");
+    assert_eq!(oks(&items).len(), 1);
+    let r = task(&items, r"\Updater");
+    assert!(list(r, "task.anomalies").is_empty(), "{r:?}");
+    assert_eq!(list(r, "task.sources"), ["xml", "registry"]);
+    assert_eq!(list(r, "task.actions"), ["a.exe"]);
+    assert_eq!(string_of(r, "task.name"), Some("Updater"));
+    assert_eq!(string_of(r, "task.guid"), Some(GUID));
+    assert_eq!(string_of(r, "task.author"), Some("me"));
+    assert_eq!(
+        string_of(r, "task.registration_date"),
+        Some("2020-01-01T00:00:00")
+    );
+    assert_eq!(r.field("task.hidden"), Some(&Field::from(true)));
+    assert_eq!(
+        string_of(r, dictionary::PROCESS_COMMAND_LINE),
+        Some("a.exe")
+    );
+    assert_eq!(
+        string_of(r, dictionary::EVENT_ACTION),
+        Some("task-registered")
+    );
+    for field in [
+        dictionary::TIMESTAMP,
+        "task.registered",
+        "task.last_run",
+        "task.last_success",
+    ] {
+        assert!(r.field(field).is_some(), "{field}");
+    }
+}
+
+#[test]
+fn each_anomaly() {
+    let xml_bytes = healthy_xml();
+    let good = || Reg::of(&xml_bytes);
+    let with = |reg: TestingRegistry| parse(Some(one_file(xml_bytes.clone())), Some(reg));
+    let only = |items: &[ForensicResult<ForensicData>], name: &str| {
+        assert_eq!(anomalies(items, r"\Updater"), [name], "{items:?}");
+    };
+
+    // The folder is there, the file is not.
+    let other = files(&[(&format!("{TASKS}/Other"), healthy_xml())]);
+    let items = parse(Some(other), Some(good().registry()));
+    only(&items, "missing_file");
+    assert_eq!(anomalies(&items, r"\Other"), ["unregistered_file"]);
+
+    only(
+        &with(
+            Reg {
+                sd: false,
+                ..good()
+            }
+            .registry(),
+        ),
+        "missing_sd",
+    );
+    only(&with(Reg { index: 0, ..good() }.registry()), "index_zero");
+    only(
+        &with(
+            Reg {
+                command: "evil.exe",
+                ..good()
+            }
+            .registry(),
+        ),
+        "action_mismatch",
+    );
+    only(
+        &with(
+            Reg {
+                hash: vec![0; 32],
+                ..good()
+            }
+            .registry(),
+        ),
+        "file_hash_mismatch",
+    );
+
+    let mut tree_only = empty_cache();
+    good().tree(&mut tree_only);
+    only(&with(tree_only), "orphan_tree_key");
+
+    let mut task_only = empty_cache();
+    good().task(&mut task_only);
+    only(&with(task_only), "orphan_task_key");
+}
+
+#[test]
+fn a_mismatch_keeps_both_values_and_reports_the_file() {
+    let xml = healthy_xml();
+    let reg = Reg {
+        command: "evil.exe",
+        ..Reg::of(&xml)
+    }
+    .registry();
+    let items = parse(Some(one_file(xml)), Some(reg));
+    let r = task(&items, r"\Updater");
+    assert_eq!(list(r, "task.xml.actions"), ["a.exe"]);
+    assert_eq!(list(r, "task.registry.actions"), ["evil.exe"]);
+    assert_eq!(list(r, "task.actions"), ["a.exe"]);
+}
+
+#[test]
+fn path_case_does_not_split_a_task() {
+    let xml = healthy_xml();
+    let reg = Reg {
+        path: r"\UPDATER",
+        ..Reg::of(&xml)
+    }
+    .registry();
+    let items = parse(Some(one_file(xml)), Some(reg));
+    assert_eq!(oks(&items).len(), 1, "{items:?}");
+    assert!(list(oks(&items)[0], "task.anomalies").is_empty());
+}
+
+#[test]
+fn com_tasks_and_missing_actions_do_not_mismatch() {
+    let com =
+        xml("<ComHandler><ClassId>{58fb76b9-ac85-4e55-ac04-427593b1d060}</ClassId></ComHandler>");
+    let reg = Reg::of(&com);
+    let mut registry = empty_cache();
+    reg.tree(&mut registry);
+    reg.task(&mut registry);
+    let key = format!(r"{TASK_CACHE}\Tasks\{GUID}");
+    registry.add_value(
+        &key,
+        "Actions",
+        RegValue::Binary(actions(3, &[com_action("")])),
+    );
+    let items = parse(Some(one_file(com)), Some(registry));
+    let r = task(&items, r"\Updater");
+    assert!(list(r, "task.anomalies").is_empty(), "{r:?}");
+    assert!(r.field(dictionary::PROCESS_COMMAND_LINE).is_none());
+
+    let xml = healthy_xml();
+    let reg = Reg::of(&xml);
+    let mut registry = empty_cache();
+    reg.tree(&mut registry);
+    registry.add_value(
+        &format!(r"{TASK_CACHE}\Tasks\{GUID}"),
+        "Path",
+        RegValue::new_sz(r"\Updater"),
+    );
+    let items = parse(Some(one_file(xml)), Some(registry));
+    assert!(anomalies(&items, r"\Updater").is_empty(), "{items:?}");
+}
+
+#[test]
+fn an_unavailable_source_raises_no_accusation() {
+    let xml = healthy_xml();
+    for (fs, reg) in [
+        (Some(one_file(xml.clone())), None),
+        (None, Some(Reg::of(&xml).registry())),
+        (Some(one_file(xml.clone())), Some(TestingRegistry::empty())),
+    ] {
+        let items = parse(fs, reg);
+        assert_eq!(errs(&items).len(), 1, "{items:?}");
+        assert!(anomalies(&items, r"\Updater").is_empty(), "{items:?}");
+    }
+}
+
+#[test]
+fn unlisted_folder_and_unreadable_file_are_not_missing() {
+    let xml = healthy_xml();
+    let reg = Reg {
+        path: r"\Folder\Updater",
+        ..Reg::of(&xml)
+    }
+    .registry();
+    let cache = read_task_cache(&reg).unwrap().unwrap();
+    let tree = StandardTree {
+        present: true,
+        unlisted: vec![r"\folder".into()],
+        unlisted_registry: Vec::new(),
+    };
+    let joined = join(Vec::new(), Some(cache.tasks), &tree);
+    assert!(joined[0].anomalies.is_empty(), "{:?}", joined[0].anomalies);
+
+    let found = FoundFile {
+        task_path: r"\A\B".into(),
+        path: FPathBuf::from("C:/x"),
+        task: parse_task_xml(&xml).ok(),
+        sha256: None,
+        standard: true,
+    };
+    let tree = StandardTree {
+        present: true,
+        unlisted: Vec::new(),
+        unlisted_registry: vec![r"\A".into()],
+    };
+    let joined = join(vec![found], Some(Vec::new()), &tree);
+    assert!(joined[0].anomalies.is_empty(), "{:?}", joined[0].anomalies);
+    assert_eq!(TaskAnomaly::UnregisteredFile.name(), "unregistered_file");
+
+    let items = parse(
+        Some(one_file(b"<Task".to_vec())),
+        Some(Reg::of(&xml).registry()),
+    );
+    assert_eq!(errs(&items).len(), 1, "{items:?}");
+    let r = task(&items, r"\Updater");
+    assert_eq!(list(r, "task.anomalies"), ["file_hash_mismatch"]);
+}
+
+#[test]
+fn other_trees_are_reported_not_compared() {
+    let xml = healthy_xml();
+    let fs = files(&[
+        (&format!("{TASKS}/Updater"), xml.clone()),
+        ("C:/Windows/SysWOW64/Tasks/Wow", xml.clone()),
+        ("C:/Windows.old/Windows/System32/Tasks/Old", xml.clone()),
+        ("host/C/Windows/System32/Tasks/Copy", xml.clone()),
+    ]);
+    let items = parse(Some(fs), Some(Reg::of(&xml).registry()));
+    assert!(errs(&items).is_empty(), "{items:?}");
+    assert_eq!(oks(&items).len(), 4, "{items:?}");
+    for path in [r"\Updater", r"\Wow", r"\Old", r"\Copy"] {
+        assert!(anomalies(&items, path).is_empty(), "{path}");
+    }
+    assert_eq!(list(task(&items, r"\Wow"), "task.sources"), ["xml"]);
+
+    // Only a copy: nothing to compare with, and it is said.
+    let copy = files(&[("host/C/Windows/System32/Tasks/Copy", xml.clone())]);
+    let items = parse(Some(copy), Some(Reg::of(&xml).registry()));
+    assert_eq!(errs(&items).len(), 1, "{items:?}");
+    assert!(anomalies(&items, r"\Updater").is_empty());
+}
+
+#[test]
+fn job_files_are_unsupported_errors() {
+    let xml = healthy_xml();
+    let fs = files(&[
+        (&format!("{TASKS}/Updater"), xml.clone()),
+        ("C:/Windows/Tasks/At1.job", vec![0; 4]),
+        ("C:/Windows/Tasks/SA.DAT", vec![0; 4]),
+    ]);
+    let items = parse(Some(fs), Some(Reg::of(&xml).registry()));
+    assert_eq!(errs(&items).len(), 1, "{items:?}");
+    assert!(errs(&items)[0].is_unsupported());
+}

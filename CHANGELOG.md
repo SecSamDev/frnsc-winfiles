@@ -22,3 +22,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stock Windows leftover `Tree` keys are one anomaly, `stale_tree_key`.
 - Task paths match ignoring any letter's case; BOM-less UTF-16 history is read; XP `Dc<n>`
   folder contents are ignored.
+- A cancelled run stops searching and reading; a search keeps at most 1,000,000 files and says
+  when it stops there.

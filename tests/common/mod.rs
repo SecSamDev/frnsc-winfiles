@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use forensic_rs::prelude::*;
-use forensic_rs::utils::testing::{assert_records_conform, collect_run};
+use forensic_rs::traits::vfs::{DirEntry, VMetadata};
+use forensic_rs::utils::testing::{InMemoryVirtualFileSystem, assert_records_conform, collect_run};
 
 /// A catalog holding one file definition, restated from ForensicArtifacts.
 pub fn catalog(name: &'static str, paths: &'static [&'static str]) -> Arc<dyn ArtifactCatalog> {
@@ -177,5 +178,63 @@ pub fn info2(record_size: u32, records: &[Rec]) -> Vec<u8> {
             out.extend(padded(utf16(r.path), 520));
         }
     }
+    out
+}
+
+/// A filesystem that notes what is read, and can cancel the run when it reaches a path.
+pub struct Watched {
+    pub inner: InMemoryVirtualFileSystem,
+    pub read: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    pub cancel_at: (&'static str, CancellationToken),
+}
+
+impl Watched {
+    fn note(&self, what: &str, path: &FPath) {
+        self.read.lock().unwrap().push(format!("{what} {path}"));
+        if path.to_string().contains(self.cancel_at.0) {
+            self.cancel_at.1.cancel();
+        }
+    }
+}
+
+impl FileSystem for Watched {
+    fn open(&self, path: &FPath) -> ForensicResult<Box<dyn VirtualFile>> {
+        self.note("open", path);
+        self.inner.open(path)
+    }
+    fn metadata(&self, path: &FPath) -> ForensicResult<VMetadata> {
+        self.inner.metadata(path)
+    }
+    fn read_dir(
+        &self,
+        path: &FPath,
+    ) -> ForensicResult<Box<dyn Iterator<Item = ForensicResult<DirEntry>> + '_>> {
+        self.note("list", path);
+        self.inner.read_dir(path)
+    }
+    fn source(&self) -> SourceKind {
+        self.inner.source()
+    }
+}
+
+/// Opens `parser` over `inner`, cancelling at `cancel_at`, and returns what was read.
+pub fn cancelled_reads(
+    parser: &dyn ArtifactParserFactory,
+    inner: InMemoryVirtualFileSystem,
+    cancel_at: &'static str,
+) -> Vec<String> {
+    let cancellation = CancellationToken::new();
+    let read = std::sync::Arc::default();
+    let fs: std::sync::Arc<dyn FileSystem> = std::sync::Arc::new(Watched {
+        inner,
+        read: std::sync::Arc::clone(&read),
+        cancel_at: (cancel_at, cancellation.clone()),
+    });
+    let sources = TriageSources::builder().vfs(fs).build();
+    let triage = TriageContext::new("HOST", "t");
+    let ctx = ParseContext::new(&sources, &triage, &cancellation);
+    drop(parser.open(&ctx));
+    let out = read.lock().unwrap().clone();
+    drop(read);
     out
 }

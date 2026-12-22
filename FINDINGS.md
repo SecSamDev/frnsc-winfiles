@@ -9,12 +9,12 @@
 ## Pending
 
 - `frnsc-pipeline` does not run these parsers yet (the maintainer has not decided).
-- The XP `INFO2` reader and the v1 `$I` reader have only synthetic tests.
+- The XP `INFO2` reader has only synthetic tests: the evidence store has no sample.
 - Path lists, one bin folder's listing and the two sides of the task join are held in memory
-  (tasks bounded at 100,000; the path lists are not bounded).
-- Review minors left open: `C:` is assumed as the system volume; the name-search walks run whenever
-  nothing is found and ignore cancellation in the tasks parser; UTF-16 history without a BOM is
-  only recognised when its first two characters are Latin-1.
+  (tasks bounded at 100,000, searches at 1,000,000 files; a bin folder's listing is not bounded).
+- `C:` is assumed as the system volume. The name searches run whenever the standard places hold
+  nothing, which scans the whole source even on a clean host. UTF-16 history without a BOM is only
+  recognised when its first two characters are Latin-1.
 
 ## Findings
 
@@ -25,3 +25,5 @@
 - 2026-12-22: forensic-rs's catalog name fallback (`file_name_patterns`) turns `Tasks\**10` into the
   file-name pattern `**10`, matching any file whose name ends in "10". The tasks parser does not use
   the catalog. Unfixed upstream.
+- 2026-12-22: the version 1 `$I` reader was checked on three real Windows 7 era files, resident in
+  their `$MFT`s: no errors, and a deleted folder's size agreed with the files listed inside it.

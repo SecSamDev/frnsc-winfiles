@@ -51,7 +51,8 @@ Deleted files' content, unallocated space, legacy `.job` tasks (each is an error
 ## Limits
 
 `$I` 128 KiB, `INFO2` 16 MiB, history 256 MiB (64 KiB per command), task file 1 MiB and 64 XML
-levels, 100,000 tasks.
+levels, 100,000 tasks, 1,000,000 files per
+search.
 
 ## Testing
 

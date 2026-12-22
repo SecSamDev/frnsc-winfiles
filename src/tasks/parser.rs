@@ -77,6 +77,7 @@ impl ScheduledTasksParserFactory {
 /// The task files read so far, and what got in the way.
 #[derive(Default)]
 struct Collected {
+    cancellation: CancellationToken,
     files: Vec<FoundFile>,
     errors: Vec<ForensicError>,
     /// The limit on files was reported.
@@ -103,6 +104,9 @@ impl Collected {
             }
         };
         for entry in entries {
+            if self.cancellation.is_cancelled() {
+                return;
+            }
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(e) => {
@@ -173,12 +177,19 @@ impl Collected {
 }
 
 /// Every `System32\Tasks` and `SysWOW64\Tasks` folder of the source, in any layout.
-fn task_folders(fs: &dyn FileSystem, errors: &mut Vec<ForensicError>) -> Vec<FPathBuf> {
+fn task_folders(
+    fs: &dyn FileSystem,
+    cancellation: &CancellationToken,
+    errors: &mut Vec<ForensicError>,
+) -> Vec<FPathBuf> {
     let opts = forensic_rs::core::fs::walk::WalkOptions::default()
         .with_max_depth(Some(SEARCH_DEPTH))
         .with_skip_errors(false);
     let mut out = Vec::new();
     for item in fs.walk(FPath::new(""), &opts) {
+        if cancellation.is_cancelled() {
+            break;
+        }
         match item {
             Ok(e) if e.file_type == VFileType::Directory => {
                 let mut parts = e.path.as_str().rsplit('/');
@@ -220,14 +231,21 @@ fn job_files(fs: &dyn FileSystem, errors: &mut Vec<ForensicError>) {
 }
 
 /// The task files of `fs`: the standard tree first, then every other one.
-fn collect(fs: &dyn FileSystem, tree: &mut StandardTree) -> Collected {
-    let mut out = Collected::default();
+fn collect(
+    fs: &dyn FileSystem,
+    cancellation: &CancellationToken,
+    tree: &mut StandardTree,
+) -> Collected {
+    let mut out = Collected {
+        cancellation: cancellation.clone(),
+        ..Collected::default()
+    };
     let standard = resolve_dir(fs, "C:", &["Windows", "System32", "Tasks"]);
     if let Some(folder) = &standard {
         tree.present = true;
         out.tree(fs, folder.as_path(), "", 0, true, &mut tree.unlisted);
     }
-    let folders = task_folders(fs, &mut out.errors);
+    let folders = task_folders(fs, cancellation, &mut out.errors);
     for folder in folders {
         let is_standard = standard
             .as_ref()
@@ -391,7 +409,7 @@ impl ArtifactParserFactory for ScheduledTasksParserFactory {
     fn open(&self, ctx: &ParseContext<'_>) -> ForensicResult<ParserRun> {
         let mut tree = StandardTree::default();
         let collected = match ctx.vfs() {
-            Some(fs) => collect(fs.as_ref(), &mut tree),
+            Some(fs) => collect(fs.as_ref(), ctx.cancellation(), &mut tree),
             None => Collected::default(),
         };
         let mut errors = collected.errors;

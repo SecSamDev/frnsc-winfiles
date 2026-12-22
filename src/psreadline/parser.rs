@@ -97,7 +97,11 @@ fn is_in_psreadline(path: &str) -> bool {
 }
 
 /// Every history in every profile's `PSReadLine` folder.
-fn profile_histories(fs: &dyn FileSystem, errors: &mut Vec<ForensicError>) -> Vec<FPathBuf> {
+fn profile_histories(
+    fs: &dyn FileSystem,
+    cancellation: &CancellationToken,
+    errors: &mut Vec<ForensicError>,
+) -> Vec<FPathBuf> {
     let mut out = Vec::new();
     let mut profiles: Vec<FPathBuf> = Vec::new();
     for parent in [&["Users"][..], &["Windows", "ServiceProfiles"][..]] {
@@ -120,6 +124,7 @@ fn profile_histories(fs: &dyn FileSystem, errors: &mut Vec<ForensicError>) -> Ve
                 folder.as_str(),
                 1,
                 |p| host_of(p).is_some(),
+                cancellation,
                 errors,
             ));
         }
@@ -246,7 +251,7 @@ impl ArtifactParserFactory for PowerShellHistoryParserFactory {
         let mut errors = located.errors;
         let mut seen = BTreeSet::new();
         let mut files: Vec<HistoryFile> = Vec::new();
-        let in_profiles = profile_histories(fs.as_ref(), &mut errors);
+        let in_profiles = profile_histories(fs.as_ref(), ctx.cancellation(), &mut errors);
         let no_profile_history = in_profiles.is_empty();
         let profiles = in_profiles
             .into_iter()
@@ -268,7 +273,14 @@ impl ArtifactParserFactory for PowerShellHistoryParserFactory {
         // Nothing in a profile: a collection with its own layout, which the catalog's name
         // search only covers for the console host.
         if no_profile_history {
-            for path in walk_files(fs.as_ref(), "", MAX_DEPTH, is_in_psreadline, &mut errors) {
+            for path in walk_files(
+                fs.as_ref(),
+                "",
+                MAX_DEPTH,
+                is_in_psreadline,
+                ctx.cancellation(),
+                &mut errors,
+            ) {
                 if seen.insert(path.as_str().to_ascii_lowercase()) {
                     files.push(HistoryFile {
                         path,

@@ -361,3 +361,11 @@ fn a_host_folder_called_dc1_is_not_a_deleted_folder() {
         assert_eq!(oks(&items).len(), 1, "{items:?}");
     }
 }
+
+#[test]
+fn a_cancelled_run_stops_the_name_search() {
+    let mut fs = InMemoryVirtualFileSystem::new();
+    fs.add_file("host/a/b/c/d/$IAAAAAA.txt", "x");
+    let read = cancelled_reads(&RecycleBinParserFactory::new(), fs, "host");
+    assert!(!read.iter().any(|r| r.contains("host/a/b")), "{read:?}");
+}

@@ -114,15 +114,25 @@ fn bin_roots(fs: &dyn FileSystem) -> Vec<FPathBuf> {
         .collect()
 }
 
-fn own_search(fs: &dyn FileSystem) -> (Vec<(FPathBuf, FoundBy)>, Vec<ForensicError>) {
+fn own_search(
+    fs: &dyn FileSystem,
+    cancellation: &CancellationToken,
+) -> (Vec<(FPathBuf, FoundBy)>, Vec<ForensicError>) {
     let mut errors = Vec::new();
     let mut files = Vec::new();
     for root in bin_roots(fs) {
-        files.extend(walk_files(fs, root.as_str(), 2, is_metadata, &mut errors));
+        files.extend(walk_files(
+            fs,
+            root.as_str(),
+            2,
+            is_metadata,
+            cancellation,
+            &mut errors,
+        ));
     }
     let mut found_by = FoundBy::Location;
     if files.is_empty() {
-        files = walk_files(fs, "", MAX_DEPTH, is_metadata, &mut errors);
+        files = walk_files(fs, "", MAX_DEPTH, is_metadata, cancellation, &mut errors);
         found_by = FoundBy::FileName;
     }
     (files.into_iter().map(|p| (p, found_by)).collect(), errors)
@@ -333,7 +343,9 @@ impl ArtifactParserFactory for RecycleBinParserFactory {
                 CompactString::const_new("RecycleBinParserFactory"),
             )
         })?;
-        let located = locate_files(ctx, fs.as_ref(), DEFINITION, own_search)?;
+        let located = locate_files(ctx, fs.as_ref(), DEFINITION, |fs| {
+            own_search(fs, ctx.cancellation())
+        })?;
         let mut errors = located.errors;
         let mut folders: BTreeMap<String, Vec<(FPathBuf, FoundBy)>> = BTreeMap::new();
         for (path, found_by) in located.files {

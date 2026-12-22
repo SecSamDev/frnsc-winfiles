@@ -491,3 +491,18 @@ fn booleans_are_read_whatever_their_case() {
     .unwrap();
     assert!(!task.enabled && task.hidden);
 }
+
+#[test]
+fn a_cancelled_run_stops_reading_task_files() {
+    let fs = files(&[
+        (&format!("{TASKS}/a"), healthy_xml()),
+        (&format!("{TASKS}/b"), healthy_xml()),
+        (&format!("{TASKS}/c"), healthy_xml()),
+    ]);
+    let read = cancelled_reads(&ScheduledTasksParserFactory::new(), fs, "Tasks/a");
+    assert_eq!(
+        read.iter().filter(|r| r.starts_with("open ")).count(),
+        1,
+        "{read:?}"
+    );
+}

@@ -54,25 +54,54 @@ pub(crate) fn locate_files(
     })
 }
 
-/// Every file under `root` that `wanted` accepts, with the listing errors met.
+/// The most files one search keeps: the list is what grows with the evidence.
+const MAX_FOUND: usize = 1_000_000;
+
+/// Every file under `root` that `wanted` accepts, with the listing errors met. Stops when the
+/// run is cancelled.
 pub(crate) fn walk_files(
     fs: &dyn FileSystem,
     root: &str,
     depth: u32,
     wanted: impl Fn(&str) -> bool,
+    cancellation: &CancellationToken,
+    errors: &mut Vec<ForensicError>,
+) -> Vec<FPathBuf> {
+    walk_capped(fs, root, depth, wanted, MAX_FOUND, cancellation, errors)
+}
+
+fn walk_capped(
+    fs: &dyn FileSystem,
+    root: &str,
+    depth: u32,
+    wanted: impl Fn(&str) -> bool,
+    max: usize,
+    cancellation: &CancellationToken,
     errors: &mut Vec<ForensicError>,
 ) -> Vec<FPathBuf> {
     let opts = WalkOptions::default()
         .with_max_depth(Some(depth))
         .with_skip_errors(false);
     let mut found = Vec::new();
-    for item in fs.walk(FPath::new(root), &opts) {
-        match item {
-            Ok(e) if e.file_type == VFileType::File && wanted(e.path.as_str()) => {
-                found.push(e.path)
+    let mut walk = fs.walk(FPath::new(root), &opts);
+    while !cancellation.is_cancelled() {
+        match walk.next() {
+            Some(Ok(e)) if e.file_type == VFileType::File && wanted(e.path.as_str()) => {
+                if found.len() >= max {
+                    errors.push(ForensicError::limit_exceeded(
+                        "search.files",
+                        LimitExceeded::EntriesPerContainer {
+                            at: max as u64 + 1,
+                            max: max as u64,
+                        },
+                    ));
+                    break;
+                }
+                found.push(e.path);
             }
-            Ok(_) => {}
-            Err(e) => errors.push(e),
+            Some(Ok(_)) => {}
+            Some(Err(e)) => errors.push(e),
+            None => break,
         }
     }
     found.sort();
@@ -137,4 +166,31 @@ pub(crate) fn read_bounded(fs: &dyn FileSystem, path: &FPath, max: u64) -> Foren
         return Err(over(out.len() as u64));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use forensic_rs::utils::testing::InMemoryVirtualFileSystem;
+
+    use super::*;
+
+    #[test]
+    fn a_search_that_stops_at_its_limit_says_so() {
+        let mut fs = InMemoryVirtualFileSystem::new();
+        for name in ["a", "b", "c"] {
+            fs.add_file(format!("d/{name}"), "x");
+        }
+        let mut errors = Vec::new();
+        let found = walk_capped(
+            &fs,
+            "d",
+            1,
+            |_| true,
+            2,
+            &CancellationToken::new(),
+            &mut errors,
+        );
+        assert_eq!(found.len(), 2);
+        assert!(errors.iter().any(|e| e.limit().is_some()), "{errors:?}");
+    }
 }

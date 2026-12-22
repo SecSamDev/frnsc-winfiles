@@ -230,3 +230,11 @@ fn the_user_is_the_profile_not_an_earlier_folder_called_users() {
         );
     }
 }
+
+#[test]
+fn a_cancelled_run_stops_the_name_search() {
+    let mut fs = InMemoryVirtualFileSystem::new();
+    fs.add_file("host/a/b/c/d/PSReadLine/x_history.txt", "x");
+    let read = cancelled_reads(&PowerShellHistoryParserFactory::new(), fs, "host");
+    assert!(!read.iter().any(|r| r.contains("host/a/b")), "{read:?}");
+}

@@ -12,3 +12,4 @@ repository = "https://github.com/ForensicRS/frnsc-winfiles"
 
 [dependencies]
 forensic-rs = "0.14"
+quick-xml = "0.43"

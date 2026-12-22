@@ -63,6 +63,60 @@ pub fn list(record: &ForensicData, field: &'static str) -> Vec<String> {
     }
 }
 
+pub const TASK_CACHE: &str =
+    r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache";
+
+/// A length-prefixed UTF-16 string, as `Actions` stores them.
+pub fn counted(s: &str) -> Vec<u8> {
+    let text = utf16(s);
+    let mut out = (text.len() as u32).to_le_bytes().to_vec();
+    out.extend(text);
+    out
+}
+
+pub fn exec_action(version: u16, command: &str, arguments: &str) -> Vec<u8> {
+    let mut out = 0x6666u16.to_le_bytes().to_vec();
+    out.extend(counted(""));
+    out.extend(counted(command));
+    out.extend(counted(arguments));
+    out.extend(counted(""));
+    if version >= 3 {
+        out.extend(0u16.to_le_bytes());
+    }
+    out
+}
+
+/// {58FB76B9-AC85-4E55-AC04-427593B1D060} in its binary form.
+pub const CLSID: [u8; 16] = [
+    0xB9, 0x76, 0xFB, 0x58, 0x85, 0xAC, 0x55, 0x4E, 0xAC, 0x04, 0x42, 0x75, 0x93, 0xB1, 0xD0, 0x60,
+];
+
+pub fn com_action(data: &str) -> Vec<u8> {
+    let mut out = 0x7777u16.to_le_bytes().to_vec();
+    out.extend(counted(""));
+    out.extend(CLSID);
+    out.extend(counted(data));
+    out
+}
+
+pub fn actions(version: u16, items: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = version.to_le_bytes().to_vec();
+    if version >= 2 {
+        out.extend(counted("Author"));
+    }
+    out.extend(items.concat());
+    out
+}
+
+pub fn dynamic_info(registered: u64, last_run: u64, last_success: u64) -> Vec<u8> {
+    let mut out = 3u32.to_le_bytes().to_vec();
+    out.extend(registered.to_le_bytes());
+    out.extend(last_run.to_le_bytes());
+    out.extend([0u8; 8]);
+    out.extend(last_success.to_le_bytes());
+    out
+}
+
 pub const T: u64 = 133_514_430_230_000_000;
 
 pub fn utf16(s: &str) -> Vec<u8> {

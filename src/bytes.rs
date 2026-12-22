@@ -40,6 +40,10 @@ impl<'a> Bytes<'a> {
         Ok(out)
     }
 
+    pub fn u16(&mut self) -> ForensicResult<u16> {
+        self.array().map(u16::from_le_bytes)
+    }
+
     pub fn u32(&mut self) -> ForensicResult<u32> {
         self.array().map(u32::from_le_bytes)
     }

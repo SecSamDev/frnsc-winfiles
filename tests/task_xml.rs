@@ -88,6 +88,9 @@ fn settings_enabled_is_not_a_trigger_enabled() {
     ));
     assert!(!task.enabled);
     assert!(task.hidden);
+    let off_trigger =
+        "<Task><Triggers><LogonTrigger><Enabled>false</Enabled></LogonTrigger></Triggers></Task>";
+    assert!(parse(off_trigger).enabled);
     let task = parse("<Task><Actions/></Task>");
     assert!(task.enabled && !task.hidden);
 }

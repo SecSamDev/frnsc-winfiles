@@ -47,7 +47,7 @@ fn decode(bytes: &[u8]) -> ForensicResult<Cow<'_, str>> {
             .map(Cow::Borrowed)
             .map_err(|e| invalid(format!("not UTF-8: {e}")));
     };
-    if body.len() % 2 != 0 {
+    if !body.len().is_multiple_of(2) {
         return Err(invalid("odd number of bytes in a UTF-16 file"));
     }
     let units = body.chunks_exact(2).map(|c| {

@@ -16,3 +16,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `TaskCache` reader: `Actions`, `DynamicInfo` and the `Tree`/`Tasks` keys.
 - `windows.scheduled_tasks` parser: joins the task files with `TaskCache` and flags hidden,
   unregistered and tampered tasks.
+- Fuzz targets for every reader.

@@ -35,7 +35,8 @@ Facts, not verdicts.
 **Windows leaves some of these itself.** Every Windows 10 / Server host tested had 20 to 28 stock
 `Tree` keys under `\Microsoft\Windows` with no task left behind them: they are `stale_tree_key`.
 The same key without its `SD` keeps each of its anomalies. One upgraded host also had 7
-`unregistered_file` leftovers. `missing_sd`, `action_mismatch` and `file_hash_mismatch` did not
+`unregistered_file` leftovers and 6 `index_zero` + `orphan_tree_key` tasks that do not fit the stale
+pattern (4 of them still have a file). `missing_sd`, `action_mismatch` and `file_hash_mismatch` did not
 appear on any of them.
 
 Only the installation's own `C:\Windows\System32\Tasks` is compared with `TaskCache`. Other task

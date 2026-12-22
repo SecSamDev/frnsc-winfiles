@@ -17,3 +17,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `windows.scheduled_tasks` parser: joins the task files with `TaskCache` and flags hidden,
   unregistered and tampered tasks.
 - Fuzz targets for every reader.
+- Depth and count limits are reported, never a silent cut; SYSTEM and service profile histories
+  are read; Recycle Bin records are read one file at a time.

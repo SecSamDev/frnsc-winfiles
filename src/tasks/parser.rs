@@ -4,7 +4,7 @@ use forensic_rs::dictionary;
 use forensic_rs::prelude::*;
 use sha2::{Digest, Sha256};
 
-use super::cache::MAX_TASKS;
+use super::cache::{MAX_TASKS, too_deep};
 use super::xml::MAX_FILE;
 use super::{
     FoundFile, JoinedTask, StandardTree, TaskAction, TaskAnomaly, join, parse_task_xml,
@@ -15,7 +15,7 @@ use crate::locate::{read_bounded, resolve_dir};
 /// Deep enough for `<collection>/<host>/C/Windows.old/Windows/System32/Tasks`.
 const SEARCH_DEPTH: u32 = 10;
 /// The deepest folder below a `Tasks` folder that is read.
-const TREE_DEPTH: usize = 32;
+const TREE_DEPTH: usize = super::cache::MAX_DEPTH;
 
 pub const FIELDS: &[FieldSpec] = &[
     FieldSpec::required(dictionary::EVENT_ACTION, FieldType::Text),
@@ -137,6 +137,10 @@ impl Collected {
                             },
                         ));
                     }
+                }
+                VFileType::Directory => {
+                    self.errors.push(too_deep(&child));
+                    unlisted.push(child);
                 }
                 _ => unlisted.push(child),
             }

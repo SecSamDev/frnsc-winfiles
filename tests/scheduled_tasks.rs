@@ -386,3 +386,33 @@ fn the_registry_hash_is_of_the_file_without_its_bom() {
     assert!(errs(&items).is_empty(), "{items:?}");
     assert!(anomalies(&items, r"\Updater").is_empty(), "{items:?}");
 }
+
+/// Past the depth limit the task must still be seen, and the cut said.
+#[test]
+fn a_deeply_nested_task_does_not_vanish() {
+    let xml = healthy_xml();
+    let path: &'static str = Box::leak(format!(r"{}\evil", r"\a".repeat(40)).into_boxed_str());
+    let file = format!("{TASKS}{}", path.replace('\\', "/"));
+    let reg = Reg {
+        path,
+        ..Reg::of(&xml)
+    }
+    .registry();
+    let items = parse(Some(files(&[(&file, xml.clone())])), Some(reg));
+    assert!(
+        errs(&items).iter().any(|e| e.limit().is_some()),
+        "{items:?}"
+    );
+    assert!(anomalies(&items, path).is_empty(), "{items:?}");
+}
+
+#[test]
+fn a_tree_key_with_a_bad_id_does_not_make_its_file_unregistered() {
+    let xml = healthy_xml();
+    let mut reg = empty_cache();
+    let key = format!(r"{TASK_CACHE}\Tree\Updater");
+    reg.add_value(&key, "Id", RegValue::DWord(1));
+    let items = parse(Some(one_file(xml)), Some(reg));
+    assert_eq!(errs(&items).len(), 1, "{items:?}");
+    assert!(anomalies(&items, r"\Updater").is_empty(), "{items:?}");
+}

@@ -9,7 +9,7 @@ use super::{TaskAction, normalize_clsid};
 use crate::bytes::{Bytes, filetime, utf16z};
 
 const BASE: &str = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache";
-const MAX_DEPTH: usize = 32;
+pub(crate) const MAX_DEPTH: usize = 32;
 pub(crate) const MAX_TASKS: usize = 100_000;
 
 /// The times in `DynamicInfo`, which Windows writes.
@@ -283,6 +283,7 @@ fn walk_tree<T: Registry + ?Sized>(
     key: &forensic_rs::traits::registry::RegKey<'_, T>,
     path: &str,
     depth: usize,
+    max: usize,
     found: &mut Vec<TreeEntry>,
     cache: &mut TaskCache,
 ) {
@@ -291,7 +292,18 @@ fn walk_tree<T: Registry + ?Sized>(
         cache.unlisted.push(path.to_string());
     }
     for entry in entries {
-        if found.len() >= MAX_TASKS {
+        if found.len() >= max {
+            // Everything from here on is unread: say so once, and claim nothing about it.
+            if !cache.unlisted.iter().any(String::is_empty) {
+                cache.unlisted.push(String::new());
+                cache.errors.push(ForensicError::limit_exceeded(
+                    "tasks.TaskCache",
+                    LimitExceeded::EntriesPerContainer {
+                        at: max as u64 + 1,
+                        max: max as u64,
+                    },
+                ));
+            }
             return;
         }
         let child_path = format!(r"{path}\{}", entry.name.as_str());
@@ -306,7 +318,11 @@ fn walk_tree<T: Registry + ?Sized>(
         match child.values() {
             Ok(values) => {
                 let full = format!(r"{BASE}\Tree{child_path}");
-                if let Some(guid) = typed(&full, &values, "Id", &mut cache.errors, text) {
+                let id = typed(&full, &values, "Id", &mut cache.errors, text);
+                if id.is_none() && value(&values, "Id").is_some() {
+                    cache.unlisted.push(child_path.clone());
+                }
+                if let Some(guid) = id {
                     let index = typed(&full, &values, "Index", &mut cache.errors, |v| match v {
                         RegValue::DWord(v) => Some(Ok(*v)),
                         _ => None,
@@ -326,16 +342,33 @@ fn walk_tree<T: Registry + ?Sized>(
             }
         }
         if depth < MAX_DEPTH {
-            walk_tree(&child, &child_path, depth + 1, found, cache);
-        } else {
+            walk_tree(&child, &child_path, depth + 1, max, found, cache);
+        } else if child.keys().map_or(true, |keys| !keys.is_empty()) {
+            cache.errors.push(too_deep(&child_path));
             cache.unlisted.push(child_path);
         }
     }
 }
 
+/// A folder below the depth that is read.
+pub(crate) fn too_deep(path: &str) -> ForensicError {
+    ForensicError::limit_exceeded(
+        "tasks.folders",
+        LimitExceeded::NestingDepth {
+            at: MAX_DEPTH as u32 + 1,
+            max: MAX_DEPTH as u32,
+        },
+    )
+    .with_path(path.to_string())
+}
+
 /// Reads `TaskCache`. `Ok(None)`: the registry has no such key, so it says nothing about any task.
 /// An error: the key is there but `Tree` or `Tasks` can't be opened.
 pub fn read_task_cache(registry: &dyn Registry) -> ForensicResult<Option<TaskCache>> {
+    read_capped(registry, MAX_TASKS)
+}
+
+fn read_capped(registry: &dyn Registry, max: usize) -> ForensicResult<Option<TaskCache>> {
     let base = match registry.key(BASE) {
         Ok(base) => base,
         Err(e) if e.is_registry_not_found() => return Ok(None),
@@ -369,7 +402,7 @@ pub fn read_task_cache(registry: &dyn Registry) -> ForensicResult<Option<TaskCac
     }
 
     let mut found = Vec::new();
-    walk_tree(&tree, "", 1, &mut found, &mut cache);
+    walk_tree(&tree, "", 1, max, &mut found, &mut cache);
     // Which paths point at each GUID.
     let mut pointed: BTreeSet<(String, String)> = BTreeSet::new();
     for entry in found {
@@ -402,9 +435,11 @@ pub fn read_task_cache(registry: &dyn Registry) -> ForensicResult<Option<TaskCac
             .unlisted
             .iter()
             .any(|prefix| folded.starts_with(&prefix.to_ascii_lowercase()));
-        if pointed.contains(&(lower, folded)) || hidden_from_us {
+        if pointed.contains(&(lower, folded)) {
             continue;
         }
+        // Under a path whose Tree keys weren't read, this key may well be pointed at: it is
+        // reported, with nothing claimed about the Tree key nobody saw.
         cache.tasks.push(CacheTask {
             key: format!(r"{BASE}\Tasks\{guid}"),
             path,
@@ -413,13 +448,41 @@ pub fn read_task_cache(registry: &dyn Registry) -> ForensicResult<Option<TaskCac
             hash: definition.hash,
             actions: definition.actions,
             dynamic: definition.dynamic,
-            // It has no Tree key to hold either.
-            has_sd: false,
+            // With no Tree key there is no SD to hold; with an unread one, none is claimed
+            // missing.
+            has_sd: hidden_from_us,
             index: None,
             orphan_tree: false,
-            orphan_task: true,
+            orphan_task: !hidden_from_us,
             key_last_write: definition.last_write,
         });
     }
     Ok(Some(cache))
+}
+
+#[cfg(test)]
+mod tests {
+    use forensic_rs::prelude::testing::TestingRegistry;
+
+    use super::*;
+
+    #[test]
+    fn stopping_at_the_task_limit_is_said() {
+        let mut reg = TestingRegistry::empty();
+        reg.add_key(&format!(r"{BASE}\Tasks"));
+        for name in ["a", "b", "c"] {
+            reg.add_value(
+                &format!(r"{BASE}\Tree\{name}"),
+                "Id",
+                RegValue::new_sz(name),
+            );
+        }
+        let cache = read_capped(&reg, 2).unwrap().unwrap();
+        assert!(
+            cache.errors.iter().any(|e| e.limit().is_some()),
+            "{:?}",
+            cache.errors
+        );
+        assert_eq!(cache.unlisted, [""]);
+    }
 }

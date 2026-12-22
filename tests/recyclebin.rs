@@ -5,6 +5,7 @@ use std::sync::Arc;
 use common::*;
 use forensic_rs::dictionary;
 use forensic_rs::prelude::*;
+use forensic_rs::traits::vfs::{DirEntry, VMetadata};
 use forensic_rs::utils::testing::InMemoryVirtualFileSystem;
 use frnsc_winfiles::recyclebin::{RecycleBinParserFactory, RecycleFormat, read_i_file, read_info2};
 
@@ -267,4 +268,52 @@ fn bin_folders_are_found_whatever_their_case() {
     for items in run_both(fs) {
         assert_eq!(oks(&items).len(), 1, "{items:?}");
     }
+}
+
+/// Counts the files opened, to see that records are read one at a time.
+struct Counting {
+    inner: InMemoryVirtualFileSystem,
+    opens: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl FileSystem for Counting {
+    fn open(&self, path: &FPath) -> ForensicResult<Box<dyn VirtualFile>> {
+        self.opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.open(path)
+    }
+    fn metadata(&self, path: &FPath) -> ForensicResult<VMetadata> {
+        self.inner.metadata(path)
+    }
+    fn read_dir(
+        &self,
+        path: &FPath,
+    ) -> ForensicResult<Box<dyn Iterator<Item = ForensicResult<DirEntry>> + '_>> {
+        self.inner.read_dir(path)
+    }
+    fn source(&self) -> SourceKind {
+        self.inner.source()
+    }
+}
+
+#[test]
+fn a_large_bin_is_read_one_file_at_a_time() {
+    let mut inner = InMemoryVirtualFileSystem::new();
+    for n in 0..5 {
+        inner.add_file(format!("{BIN}/$IAAAAA{n}.txt"), i_v2(r"C:\a.txt", 1, T));
+    }
+    let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let fs: Arc<dyn FileSystem> = Arc::new(Counting {
+        inner,
+        opens: opens.clone(),
+    });
+    let sources = TriageSources::builder().vfs(fs).build();
+    let triage = TriageContext::new("HOST", "t");
+    let cancellation = CancellationToken::new();
+    let ctx = ParseContext::new(&sources, &triage, &cancellation);
+    let ParserRun::Pull(mut records) = RecycleBinParserFactory::new().open(&ctx).unwrap() else {
+        panic!("a pull run");
+    };
+    records.next().unwrap().unwrap();
+    assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(records.count(), 4);
 }

@@ -219,59 +219,78 @@ impl Run {
         data
     }
 
-    /// The records of one bin folder: its metadata files, then content no `$I` accounts for.
-    fn folder(
+    /// The records of one metadata file.
+    fn file(
         &self,
-        folder: &str,
-        files: &[(FPathBuf, FoundBy)],
+        path: &FPathBuf,
+        found_by: FoundBy,
+        listing: Option<&Listing>,
     ) -> Vec<ForensicResult<ForensicData>> {
-        let mut errors = Vec::new();
-        let listing = list(self.fs.as_ref(), folder, &mut errors);
-        let mut out: Vec<ForensicResult<ForensicData>> = errors.into_iter().map(Err).collect();
-        for (path, found_by) in files {
-            let is_info2 = path
-                .as_path()
-                .file_name()
-                .is_some_and(|n| n.eq_ignore_ascii_case("INFO2"));
-            let max = if is_info2 { MAX_INFO2 } else { MAX_I_FILE };
-            let bytes = match read_bounded(self.fs.as_ref(), path.as_path(), max) {
-                Ok(bytes) => bytes,
-                Err(e) => {
-                    out.push(Err(e));
-                    continue;
-                }
-            };
+        let is_info2 = path
+            .as_path()
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("INFO2"));
+        let max = if is_info2 { MAX_INFO2 } else { MAX_I_FILE };
+        let items = read_bounded(self.fs.as_ref(), path.as_path(), max).and_then(|bytes| {
             let items = if is_info2 {
                 read_info2(&bytes)
             } else {
                 read_i_file(&bytes).map(|item| vec![Ok(item)])
             };
-            match items {
-                Ok(items) => out.extend(items.into_iter().map(|item| match item {
-                    Ok(item) => Ok(self.item_record(path, *found_by, item, listing.as_ref())),
+            items.map_err(|e| e.with_path(path.clone()))
+        });
+        match items {
+            Ok(items) => items
+                .into_iter()
+                .map(|item| match item {
+                    Ok(item) => Ok(self.item_record(path, found_by, item, listing)),
                     Err(e) => Err(e.with_path(path.clone())),
-                })),
-                Err(e) => out.push(Err(e.with_path(path.clone()))),
-            }
+                })
+                .collect(),
+            Err(e) => vec![Err(e)],
         }
-        let found_by = files.first().map_or(FoundBy::Location, |f| f.1);
-        for (name, path) in listing.iter().flatten() {
-            let Some(rest) = name.strip_prefix("$r") else {
-                continue;
-            };
-            if listing
-                .as_ref()
-                .is_some_and(|l| l.contains_key(&format!("$i{rest}")))
-            {
-                continue;
-            }
-            let mut data = self.record(path, found_by, "recycled-content");
-            data.set("recyclebin.content_path", path.to_string());
-            set_anomalies(&mut data, vec![Text::Borrowed("orphan_content")]);
-            out.push(Ok(data));
-        }
-        out
     }
+
+    fn orphan(&self, path: &FPathBuf, found_by: FoundBy) -> ForensicData {
+        let mut data = self.record(path, found_by, "recycled-content");
+        data.set("recyclebin.content_path", path.to_string());
+        set_anomalies(&mut data, vec![Text::Borrowed("orphan_content")]);
+        data
+    }
+}
+
+/// The records of one bin folder, one file at a time: its metadata files, then content no
+/// `$I` accounts for.
+fn folder_records(
+    run: Arc<Run>,
+    folder: &str,
+    files: Vec<(FPathBuf, FoundBy)>,
+) -> impl Iterator<Item = ForensicResult<ForensicData>> + use<> {
+    let mut errors = Vec::new();
+    let listing = Arc::new(list(run.fs.as_ref(), folder, &mut errors));
+    let found_by = files.first().map_or(FoundBy::Location, |f| f.1);
+    let orphans: Vec<FPathBuf> = listing
+        .iter()
+        .flatten()
+        .filter(|(name, _)| {
+            name.strip_prefix("$r").is_some_and(|rest| {
+                !listing
+                    .as_ref()
+                    .as_ref()
+                    .is_some_and(|l| l.contains_key(&format!("$i{rest}")))
+            })
+        })
+        .map(|(_, path)| path.clone())
+        .collect();
+    let reader = run.clone();
+    let items = files
+        .into_iter()
+        .flat_map(move |(path, found_by)| reader.file(&path, found_by, listing.as_ref().as_ref()));
+    errors.into_iter().map(Err).chain(items).chain(
+        orphans
+            .into_iter()
+            .map(move |path| Ok(run.orphan(&path, found_by))),
+    )
 }
 
 fn set_anomalies(data: &mut ForensicData, anomalies: Vec<Text>) {
@@ -316,17 +335,17 @@ impl ArtifactParserFactory for RecycleBinParserFactory {
         for folder in bin_folders(fs.as_ref(), &mut errors) {
             folders.entry(folder).or_default();
         }
-        let run = Run {
+        let run = Arc::new(Run {
             fs: fs.clone(),
             host: ctx.host().to_string(),
             acquisition: ctx.acquisition(),
             provenance: ctx.provenance_store().clone(),
             by_catalog: located.by_catalog,
-        };
+        });
         let cancellation = ctx.cancellation().clone();
         let records = folders
             .into_iter()
-            .flat_map(move |(folder, files)| run.folder(&folder, &files));
+            .flat_map(move |(folder, files)| folder_records(run.clone(), &folder, files));
         Ok(ParserRun::pull(
             errors
                 .into_iter()

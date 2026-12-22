@@ -76,12 +76,23 @@ fn host_of(path: &str) -> Option<&str> {
         .then(|| &name[..split])
 }
 
-/// The profile folder, when the file is under `Users\<name>\`.
+/// The profile folder, when the file is under a user's, a service's or SYSTEM's profile.
 fn user_of(path: &str) -> Option<&str> {
-    let mut parts = path.split('/');
-    parts.find(|p| p.eq_ignore_ascii_case("Users"))?;
-    let user = parts.next()?;
-    parts.next().map(|_| user)
+    let mut parts = path.split('/').peekable();
+    while let Some(part) = parts.next() {
+        if part.eq_ignore_ascii_case("Users") || part.eq_ignore_ascii_case("ServiceProfiles") {
+            let user = parts.next()?;
+            return parts.next().map(|_| user);
+        }
+        if part.eq_ignore_ascii_case("config")
+            && parts
+                .peek()
+                .is_some_and(|p| p.eq_ignore_ascii_case("systemprofile"))
+        {
+            return parts.next();
+        }
+    }
+    None
 }
 
 fn is_in_psreadline(path: &str) -> bool {
@@ -92,10 +103,21 @@ fn is_in_psreadline(path: &str) -> bool {
 /// Every history in every profile's `PSReadLine` folder.
 fn profile_histories(fs: &dyn FileSystem, errors: &mut Vec<ForensicError>) -> Vec<FPathBuf> {
     let mut out = Vec::new();
-    let Some(users) = resolve_dir(fs, "C:", &["Users"]) else {
-        return out;
-    };
-    for user in subdirectories(fs, users.as_str(), errors) {
+    let mut profiles: Vec<FPathBuf> = Vec::new();
+    for parent in [&["Users"][..], &["Windows", "ServiceProfiles"][..]] {
+        if let Some(parent) = resolve_dir(fs, "C:", parent) {
+            profiles.extend(subdirectories(fs, parent.as_str(), errors));
+        }
+    }
+    // SYSTEM's profile, 64 and 32 bit.
+    for system in ["System32", "SysWOW64"] {
+        profiles.extend(resolve_dir(
+            fs,
+            "C:",
+            &["Windows", system, "config", "systemprofile"],
+        ));
+    }
+    for user in profiles {
         if let Some(folder) = resolve_dir(fs, user.as_str(), &HISTORY_DIR) {
             out.extend(walk_files(
                 fs,
@@ -228,7 +250,9 @@ impl ArtifactParserFactory for PowerShellHistoryParserFactory {
         let mut errors = located.errors;
         let mut seen = BTreeSet::new();
         let mut files: Vec<HistoryFile> = Vec::new();
-        let profiles = profile_histories(fs.as_ref(), &mut errors)
+        let in_profiles = profile_histories(fs.as_ref(), &mut errors);
+        let no_profile_history = in_profiles.is_empty();
+        let profiles = in_profiles
             .into_iter()
             .map(|p| (p, FoundBy::Location, false));
         for (path, found_by, from_catalog) in located
@@ -245,16 +269,18 @@ impl ArtifactParserFactory for PowerShellHistoryParserFactory {
                 });
             }
         }
-        // Nothing in a profile: a collection with its own layout.
-        if files.is_empty() {
-            files = walk_files(fs.as_ref(), "", MAX_DEPTH, is_in_psreadline, &mut errors)
-                .into_iter()
-                .map(|path| HistoryFile {
-                    path,
-                    found_by: FoundBy::FileName,
-                    by_catalog: false,
-                })
-                .collect();
+        // Nothing in a profile: a collection with its own layout, which the catalog's name
+        // search only covers for the console host.
+        if no_profile_history {
+            for path in walk_files(fs.as_ref(), "", MAX_DEPTH, is_in_psreadline, &mut errors) {
+                if seen.insert(path.as_str().to_ascii_lowercase()) {
+                    files.push(HistoryFile {
+                        path,
+                        found_by: FoundBy::FileName,
+                        by_catalog: false,
+                    });
+                }
+            }
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
         let run = Run {

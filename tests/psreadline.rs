@@ -157,3 +157,43 @@ fn a_collection_in_its_own_layout_is_found_by_name() {
         );
     }
 }
+
+#[test]
+fn a_collection_with_two_users_reads_every_host_with_or_without_a_catalog() {
+    let fs = InMemoryVirtualFileSystem::new()
+        .with_file("host/C/Users/a/PSReadLine/ConsoleHost_history.txt", "one\n")
+        .with_file(
+            "host/C/Users/b/PSReadLine/Visual Studio Code Host_history.txt",
+            "two\n",
+        );
+    for items in run_both(fs) {
+        assert_eq!(oks(&items).len(), 2, "{items:?}");
+    }
+}
+
+#[test]
+fn system_and_service_profiles_are_read_too() {
+    let tail = "AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt";
+    let fs = InMemoryVirtualFileSystem::new()
+        .with_file(history_path("bob", "ConsoleHost_history.txt"), "a\n")
+        .with_file(
+            format!("C:/Windows/System32/config/systemprofile/{tail}"),
+            "b\n",
+        )
+        .with_file(
+            format!("C:/Windows/ServiceProfiles/LocalService/{tail}"),
+            "c\n",
+        );
+    for items in run_both(fs) {
+        let mut users: Vec<_> = oks(&items)
+            .iter()
+            .map(|r| {
+                string_of(r, dictionary::USER_NAME)
+                    .unwrap_or("-")
+                    .to_string()
+            })
+            .collect();
+        users.sort();
+        assert_eq!(users, ["LocalService", "bob", "systemprofile"], "{items:?}");
+    }
+}

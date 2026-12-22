@@ -1,0 +1,159 @@
+mod common;
+
+use std::sync::Arc;
+
+use common::*;
+use forensic_rs::dictionary;
+use forensic_rs::prelude::*;
+use forensic_rs::utils::testing::InMemoryVirtualFileSystem;
+use frnsc_winfiles::psreadline::{HistoryCommand, HistoryReader, PowerShellHistoryParserFactory};
+
+fn commands(bytes: &[u8]) -> Vec<HistoryCommand> {
+    HistoryReader::new(bytes).map(Result::unwrap).collect()
+}
+
+fn read(bytes: &[u8]) -> Vec<(String, u64)> {
+    commands(bytes)
+        .into_iter()
+        .map(|c| (c.command, c.line))
+        .collect()
+}
+
+fn own(expected: &[(&str, u64)]) -> Vec<(String, u64)> {
+    expected.iter().map(|(c, l)| (c.to_string(), *l)).collect()
+}
+
+#[test]
+fn joins_backtick_continuations_and_numbers_first_lines() {
+    let got = read(b"\xEF\xBB\xBFdir\r\nGet-ChildItem `\r\n  -Recurse\r\n\r\nwhoami\r\n");
+    assert_eq!(
+        got,
+        own(&[("dir", 1), ("Get-ChildItem \n  -Recurse", 2), ("whoami", 5)])
+    );
+}
+
+#[test]
+fn a_trailing_backtick_at_eof_is_still_emitted() {
+    assert_eq!(read(b"a `"), own(&[("a ", 1)]));
+    assert_eq!(read(b"a `\n"), own(&[("a ", 1)]));
+}
+
+#[test]
+fn decodes_utf16_with_bom() {
+    let text = "whoami\r\nhostname \u{1F600}\r\n";
+    for big in [false, true] {
+        let mut bytes = if big {
+            vec![0xFE, 0xFF]
+        } else {
+            vec![0xFF, 0xFE]
+        };
+        for unit in text.encode_utf16() {
+            bytes.extend(if big {
+                unit.to_be_bytes()
+            } else {
+                unit.to_le_bytes()
+            });
+        }
+        let got = commands(&bytes);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].command, "whoami");
+        assert_eq!(got[1].command, "hostname \u{1F600}");
+        assert!(got.iter().all(|c| !c.invalid_encoding));
+    }
+}
+
+#[test]
+fn bad_utf8_is_replaced_and_flagged() {
+    let got = commands(b"a\xFFb\nok\n");
+    assert_eq!(got[0].command, "a\u{FFFD}b");
+    assert!(got[0].invalid_encoding);
+    assert!(!got[1].invalid_encoding);
+}
+
+#[test]
+fn a_huge_line_is_cut_and_flagged() {
+    let mut bytes = vec![b'a'; 200_000];
+    bytes.extend(b"\nok\n");
+    let got = commands(&bytes);
+    assert_eq!(got.len(), 2);
+    assert_eq!(got[0].command.len(), 65536);
+    assert!(got[0].truncated && !got[0].invalid_encoding);
+    assert_eq!(
+        (got[1].command.as_str(), got[1].line, got[1].truncated),
+        ("ok", 2, false)
+    );
+}
+
+#[test]
+fn a_cut_multibyte_character_is_not_an_encoding_error() {
+    let mut bytes = vec![b'a'; 65535];
+    bytes.extend("é\n".as_bytes());
+    let got = commands(&bytes);
+    assert!(got[0].truncated && !got[0].invalid_encoding);
+}
+
+fn history_path(user: &str, file: &str) -> String {
+    format!("C:/Users/{user}/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadline/{file}")
+}
+
+const DEFINITION_PATHS: &[&str] =
+    &[r"%%users.appdata%%\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt"];
+
+fn run_both(fs: InMemoryVirtualFileSystem) -> [Vec<ForensicResult<ForensicData>>; 2] {
+    let fs: Arc<dyn FileSystem> = Arc::new(fs);
+    let definition = catalog("WindowsPowerShellHistory", DEFINITION_PATHS);
+    let parser = PowerShellHistoryParserFactory::new();
+    [
+        run(&parser, TriageSources::builder().vfs(fs.clone()).build()),
+        run(
+            &parser,
+            TriageSources::builder().vfs(fs).catalog(definition).build(),
+        ),
+    ]
+}
+
+#[test]
+fn records_have_user_host_and_no_timestamp() {
+    let fs = InMemoryVirtualFileSystem::new()
+        .with_file(history_path("j.doe", "ConsoleHost_history.txt"), "whoami\n")
+        .with_file(
+            history_path("j.doe", "Visual Studio Code Host_history.txt"),
+            "dir\n",
+        )
+        .with_file("C:/Users/j.doe/other_history.txt", "no");
+    for items in run_both(fs) {
+        assert!(errs(&items).is_empty(), "{items:?}");
+        let records = oks(&items);
+        assert_eq!(records.len(), 2, "{items:?}");
+        let mut hosts: Vec<_> = records
+            .iter()
+            .map(|r| string_of(r, "powershell.host").unwrap())
+            .collect();
+        hosts.sort();
+        assert_eq!(hosts, ["ConsoleHost", "Visual Studio Code Host"]);
+        for r in records {
+            assert_eq!(string_of(r, dictionary::USER_NAME), Some("j.doe"));
+            assert_eq!(
+                string_of(r, dictionary::EVENT_ACTION),
+                Some("command-history")
+            );
+            assert!(string_of(r, dictionary::PROCESS_COMMAND_LINE).is_some());
+            assert_eq!(r.field("powershell.line"), Some(&Field::U64(1)));
+            assert!(r.field(dictionary::TIMESTAMP).is_none());
+        }
+    }
+}
+
+#[test]
+fn a_collection_in_its_own_layout_is_found_by_name() {
+    let fs = InMemoryVirtualFileSystem::new()
+        .with_file("host/x/PSReadLine/ConsoleHost_history.txt", "whoami\n");
+    for items in run_both(fs) {
+        let records = oks(&items);
+        assert_eq!(records.len(), 1, "{items:?}");
+        assert_eq!(
+            string_of(records[0], dictionary::ARTIFACT_LOCATED_BY),
+            Some("file_name")
+        );
+    }
+}

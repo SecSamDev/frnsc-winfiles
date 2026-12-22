@@ -2,4 +2,5 @@
 
 mod bytes;
 mod locate;
+pub mod psreadline;
 pub mod recyclebin;

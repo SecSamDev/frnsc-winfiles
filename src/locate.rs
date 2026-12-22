@@ -79,6 +79,44 @@ pub(crate) fn walk_files(
     found
 }
 
+/// The subdirectories of `parent`.
+pub(crate) fn subdirectories(
+    fs: &dyn FileSystem,
+    parent: &str,
+    errors: &mut Vec<ForensicError>,
+) -> Vec<FPathBuf> {
+    // An absent folder is the caller's normal case.
+    let Ok(entries) = fs.read_dir(FPath::new(parent)) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(e) if e.file_type == VFileType::Directory => out.push(e.path),
+            Ok(_) => {}
+            Err(e) => errors.push(e),
+        }
+    }
+    out
+}
+
+/// The directory `names` below `root`, each name matched ignoring case: a collection copied onto
+/// a case-sensitive filesystem keeps whatever case Windows used.
+pub(crate) fn resolve_dir(fs: &dyn FileSystem, root: &str, names: &[&str]) -> Option<FPathBuf> {
+    let mut at = FPathBuf::from(root);
+    let mut errors = Vec::new();
+    for name in names {
+        at = subdirectories(fs, at.as_str(), &mut errors)
+            .into_iter()
+            .find(|d| {
+                d.as_path()
+                    .file_name()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
+            })?;
+    }
+    Some(at)
+}
+
 /// The whole file, unless it is larger than `max` bytes.
 pub(crate) fn read_bounded(fs: &dyn FileSystem, path: &FPath, max: u64) -> ForensicResult<Vec<u8>> {
     let over = |at| {

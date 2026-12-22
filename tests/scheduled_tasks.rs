@@ -374,3 +374,15 @@ fn job_files_are_unsupported_errors() {
     assert_eq!(errs(&items).len(), 1, "{items:?}");
     assert!(errs(&items)[0].is_unsupported());
 }
+
+/// Windows writes task files as UTF-16 with a BOM and hashes them without it.
+#[test]
+fn the_registry_hash_is_of_the_file_without_its_bom() {
+    let text = String::from_utf8(healthy_xml()).unwrap();
+    let body = utf16(&text);
+    let mut with_bom = vec![0xFF, 0xFE];
+    with_bom.extend(&body);
+    let items = parse(Some(one_file(with_bom)), Some(Reg::of(&body).registry()));
+    assert!(errs(&items).is_empty(), "{items:?}");
+    assert!(anomalies(&items, r"\Updater").is_empty(), "{items:?}");
+}

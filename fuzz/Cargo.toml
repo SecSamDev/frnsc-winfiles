@@ -1,0 +1,59 @@
+[package]
+name = "frnsc-winfiles-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# Not part of the parent package's build: `cargo +nightly fuzz run <target>` from the repo root.
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.frnsc-winfiles]
+path = ".."
+
+[[bin]]
+name = "i_file"
+path = "fuzz_targets/i_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "info2"
+path = "fuzz_targets/info2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "history"
+path = "fuzz_targets/history.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "task_xml"
+path = "fuzz_targets/task_xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "actions"
+path = "fuzz_targets/actions.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dynamic_info"
+path = "fuzz_targets/dynamic_info.rs"
+test = false
+doc = false
+bench = false

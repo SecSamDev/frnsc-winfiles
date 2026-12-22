@@ -148,7 +148,9 @@ impl Collected {
         let mut sha256 = None;
         match read_bounded(fs, path.as_path(), MAX_FILE) {
             Ok(bytes) => {
-                sha256 = Some(Sha256::digest(&bytes).into());
+                // Windows hashes the file without the UTF-16 byte order mark it writes.
+                let hashed = bytes.strip_prefix(&[0xFF, 0xFE]).unwrap_or(&bytes);
+                sha256 = Some(Sha256::digest(hashed).into());
                 match parse_task_xml(&bytes) {
                     Ok(parsed) => task = Some(parsed),
                     Err(e) => self.errors.push(e.with_path(path.clone())),

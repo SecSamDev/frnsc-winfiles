@@ -10,15 +10,11 @@
 
 - `frnsc-pipeline` does not run these parsers yet (the maintainer has not decided).
 - The XP `INFO2` reader and the v1 `$I` reader have only synthetic tests.
-- Stock Windows `Tree` keys raise three anomalies at once (see README); deciding whether to mark
-  them differently is open.
 - Path lists, one bin folder's listing and the two sides of the task join are held in memory
   (tasks bounded at 100,000; the path lists are not bounded).
-- Review minors left open: BOM-less UTF-16 history is read as UTF-8; task path case folding is
-  ASCII only; `C:` is assumed as the system volume; the name-search walks run whenever nothing is
-  found and ignore cancellation in the tasks parser; XP `Dc<n>` folder contents are not skipped;
-  `False`/`TRUE` task booleans are not recognised; an 800-byte `INFO2` record with an empty
-  Unicode path is labelled `info2_ansi`.
+- Review minors left open: `C:` is assumed as the system volume; the name-search walks run whenever
+  nothing is found and ignore cancellation in the tasks parser; UTF-16 history without a BOM is
+  only recognised when its first two characters are Latin-1.
 
 ## Findings
 

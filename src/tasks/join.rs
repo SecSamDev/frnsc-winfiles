@@ -1,10 +1,10 @@
 //! The comparison of the task files with `TaskCache`. Pure: it does no I/O.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use forensic_rs::prelude::*;
 
-use super::{CacheTask, TaskAction, TaskFile};
+use super::{CacheTask, TaskAction, TaskFile, fold};
 
 /// One task file.
 #[derive(Debug)]
@@ -39,6 +39,9 @@ pub enum TaskAnomaly {
     OrphanTaskKey,
     ActionMismatch,
     FileHashMismatch,
+    /// `missing_file`, `index_zero` and `orphan_tree_key` at once, with the `SD` in place: what
+    /// Windows itself leaves behind on healthy hosts. There is no definition left to run.
+    StaleTreeKey,
 }
 
 impl TaskAnomaly {
@@ -52,6 +55,7 @@ impl TaskAnomaly {
             Self::OrphanTaskKey => "orphan_task_key",
             Self::ActionMismatch => "action_mismatch",
             Self::FileHashMismatch => "file_hash_mismatch",
+            Self::StaleTreeKey => "stale_tree_key",
         }
     }
 }
@@ -66,9 +70,9 @@ pub struct JoinedTask {
 }
 
 fn under(path: &str, prefixes: &[String]) -> bool {
-    let path = path.to_ascii_lowercase();
+    let path = fold(path);
     prefixes.iter().any(|prefix| {
-        path.strip_prefix(&prefix.to_ascii_lowercase())
+        path.strip_prefix(&fold(prefix))
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
     })
 }
@@ -111,10 +115,11 @@ pub fn join(
 ) -> Vec<JoinedTask> {
     let registry_known = cache.is_some();
     let mut out: Vec<JoinedTask> = Vec::new();
-    let mut by_path: BTreeMap<String, FoundFile> = BTreeMap::new();
+    // A case-sensitive copy can hold several files under one name.
+    let mut by_path: BTreeMap<String, Vec<FoundFile>> = BTreeMap::new();
     for file in files {
         if file.standard {
-            by_path.insert(file.task_path.to_ascii_lowercase(), file);
+            by_path.entry(fold(&file.task_path)).or_default().push(file);
         } else {
             out.push(JoinedTask {
                 task_path: file.task_path.clone(),
@@ -127,13 +132,20 @@ pub fn join(
     let mut cache = cache.unwrap_or_default();
     // A `Tree` key takes the file before a `Tasks` key nothing points at.
     cache.sort_by_key(|task| task.orphan_task);
-    let mut taken: BTreeMap<String, ()> = BTreeMap::new();
+    let mut taken: BTreeSet<String> = BTreeSet::new();
     for task in cache {
-        let key = task.path.to_ascii_lowercase();
-        let file = by_path.remove(&key);
-        let had_file = file.is_some() || taken.contains_key(&key);
+        let key = fold(&task.path);
+        // The file spelled as the registry spells it, when there are several.
+        let file = by_path
+            .get_mut(&key)
+            .filter(|files| !files.is_empty())
+            .map(|files| {
+                let exact = files.iter().position(|f| f.task_path == task.path);
+                files.remove(exact.unwrap_or(0))
+            });
+        let had_file = file.is_some() || taken.contains(&key);
         if file.is_some() {
-            taken.insert(key, ());
+            taken.insert(key);
         }
         let mut anomalies = Vec::new();
         if !had_file && tree.present && !under(&task.path, &tree.unlisted) {
@@ -164,6 +176,16 @@ pub fn join(
                 anomalies.push(TaskAnomaly::FileHashMismatch);
             }
         }
+        if task.has_sd && !task.orphan_task {
+            let leftover = [
+                TaskAnomaly::MissingFile,
+                TaskAnomaly::IndexZero,
+                TaskAnomaly::OrphanTreeKey,
+            ];
+            if anomalies == leftover {
+                anomalies = vec![TaskAnomaly::StaleTreeKey];
+            }
+        }
         out.push(JoinedTask {
             task_path: task.path.clone(),
             file,
@@ -171,7 +193,7 @@ pub fn join(
             anomalies,
         });
     }
-    for file in by_path.into_values() {
+    for file in by_path.into_values().flatten() {
         let mut anomalies = Vec::new();
         if registry_known && !under(&file.task_path, &tree.unlisted_registry) {
             anomalies.push(TaskAnomaly::UnregisteredFile);

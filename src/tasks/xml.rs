@@ -118,8 +118,12 @@ impl Builder {
             ["Principals", "Principal", "UserId"] => self.user_id = Some(text),
             ["Principals", "Principal", "GroupId"] => self.group_id = Some(text),
             ["Principals", "Principal", "RunLevel"] => self.run_level = Some(text),
-            ["Settings", "Enabled"] => self.enabled = Some(text != "false" && text != "0"),
-            ["Settings", "Hidden"] => self.hidden = text == "true" || text == "1",
+            ["Settings", "Enabled"] => {
+                self.enabled = Some(!text.eq_ignore_ascii_case("false") && text != "0")
+            }
+            ["Settings", "Hidden"] => {
+                self.hidden = text.eq_ignore_ascii_case("true") || text == "1"
+            }
             ["Triggers", _, "StartBoundary"] => {
                 if let Some(trigger) = self.triggers.last_mut() {
                     trigger.start = Some(text);

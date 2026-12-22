@@ -317,3 +317,47 @@ fn a_large_bin_is_read_one_file_at_a_time() {
     assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(records.count(), 4);
 }
+
+#[test]
+fn files_inside_an_xp_deleted_folder_are_ignored() {
+    let rec = Rec {
+        path: r"C:\dir",
+        index: 1,
+        drive: 2,
+        removed: false,
+    };
+    let fs = InMemoryVirtualFileSystem::new()
+        .with_file("host/Recycler/S-1-5-21-1/INFO2", info2(800, &[rec]))
+        .with_file("host/Recycler/S-1-5-21-1/Dc1/INFO2", "not an index")
+        .with_file("host/Recycler/S-1-5-21-1/Dc1/$IAAAAAA.txt", "not an index");
+    for items in run_both(fs) {
+        assert!(errs(&items).is_empty(), "{items:?}");
+        assert_eq!(oks(&items).len(), 1, "{items:?}");
+    }
+}
+
+#[test]
+fn an_800_byte_info2_record_is_labelled_by_its_layout() {
+    let rec = Rec {
+        path: r"C:\a",
+        index: 1,
+        drive: 2,
+        removed: false,
+    };
+    let mut bytes = info2(800, &[rec]);
+    bytes[20 + 280..].fill(0);
+    let item = read_info2(&bytes).unwrap().remove(0).unwrap();
+    assert_eq!(
+        (item.original_path.as_str(), item.format),
+        (r"C:\a", RecycleFormat::Info2Unicode)
+    );
+}
+
+#[test]
+fn a_host_folder_called_dc1_is_not_a_deleted_folder() {
+    let fs = InMemoryVirtualFileSystem::new()
+        .with_file("cases/DC1/$IAAAAAA.txt", i_v2(r"C:\a.txt", 1, T));
+    for items in run_both(fs) {
+        assert_eq!(oks(&items).len(), 1, "{items:?}");
+    }
+}

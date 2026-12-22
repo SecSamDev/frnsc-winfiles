@@ -70,12 +70,27 @@ fn is_metadata(path: &str) -> bool {
 
 /// Whether the file is inside a deleted folder, where names mean nothing.
 fn in_deleted_folder(path: &str) -> bool {
-    let mut parts = path.split('/').rev();
-    parts.next();
-    parts.any(|p| {
-        p.get(..2).is_some_and(|x| x.eq_ignore_ascii_case("$R"))
-            && !p.eq_ignore_ascii_case("$Recycle.Bin")
-    })
+    let mut parent = "";
+    let mut parts = path.split('/').peekable();
+    while let Some(p) = parts.next() {
+        if parts.peek().is_none() {
+            break;
+        }
+        let vista = p.get(..2).is_some_and(|x| x.eq_ignore_ascii_case("$R"))
+            && !p.eq_ignore_ascii_case("$Recycle.Bin");
+        // XP's `Dc<n>`, only under a SID folder: a host may well be called DC1.
+        let xp = parent
+            .get(..4)
+            .is_some_and(|x| x.eq_ignore_ascii_case("S-1-"))
+            && p.get(..2).is_some_and(|x| x.eq_ignore_ascii_case("Dc"))
+            && p.len() > 2
+            && p.bytes().skip(2).all(|b| b.is_ascii_digit());
+        if vista || xp {
+            return true;
+        }
+        parent = p;
+    }
+    false
 }
 
 /// The subdirectories of the bin roots: one per SID.

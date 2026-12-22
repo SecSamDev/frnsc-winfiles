@@ -76,7 +76,7 @@ impl<R: Read> HistoryReader<R> {
     }
 
     fn open(mut reader: R) -> std::io::Result<BufReader<Decoded<R>>> {
-        let mut start = [0u8; 3];
+        let mut start = [0u8; 4];
         let mut len = 0;
         while len < start.len() {
             match reader.read(&mut start[len..]) {
@@ -89,7 +89,10 @@ impl<R: Read> HistoryReader<R> {
         let (skip, big_endian) = match start[..len] {
             [0xFF, 0xFE, ..] => (2, Some(false)),
             [0xFE, 0xFF, ..] => (2, Some(true)),
-            [0xEF, 0xBB, 0xBF] => (3, None),
+            [0xEF, 0xBB, 0xBF, ..] => (3, None),
+            // No mark, but two characters each padded with a zero byte: UTF-16.
+            [a, 0, b, 0] if a != 0 && b != 0 => (0, Some(false)),
+            [0, a, 0, b] if a != 0 && b != 0 => (0, Some(true)),
             _ => (0, None),
         };
         let source = Cursor::new(start[skip..len].to_vec()).chain(reader);

@@ -78,21 +78,17 @@ fn host_of(path: &str) -> Option<&str> {
 
 /// The profile folder, when the file is under a user's, a service's or SYSTEM's profile.
 fn user_of(path: &str) -> Option<&str> {
-    let mut parts = path.split('/').peekable();
-    while let Some(part) = parts.next() {
+    let parts: Vec<&str> = path.split('/').collect();
+    // The last match: a collection may itself sit under folders with these names.
+    (0..parts.len().saturating_sub(1)).rev().find_map(|i| {
+        let (part, next) = (parts[i], parts[i + 1]);
         if part.eq_ignore_ascii_case("Users") || part.eq_ignore_ascii_case("ServiceProfiles") {
-            let user = parts.next()?;
-            return parts.next().map(|_| user);
+            (i + 2 < parts.len()).then_some(next)
+        } else {
+            (part.eq_ignore_ascii_case("config") && next.eq_ignore_ascii_case("systemprofile"))
+                .then_some(next)
         }
-        if part.eq_ignore_ascii_case("config")
-            && parts
-                .peek()
-                .is_some_and(|p| p.eq_ignore_ascii_case("systemprofile"))
-        {
-            return parts.next();
-        }
-    }
-    None
+    })
 }
 
 fn is_in_psreadline(path: &str) -> bool {

@@ -134,7 +134,12 @@ fn info2_record(record: &[u8], unicode: bool) -> ForensicResult<RecycledItem> {
     } else {
         String::new()
     };
-    let format = if original_path.is_empty() {
+    let format = if unicode {
+        RecycleFormat::Info2Unicode
+    } else {
+        RecycleFormat::Info2Ansi
+    };
+    if original_path.is_empty() {
         // Removing an entry zeroes the drive letter; the drive number still gives it.
         original_path = match ansi {
             [0, rest @ ..] if drive < 26 => {
@@ -143,10 +148,7 @@ fn info2_record(record: &[u8], unicode: bool) -> ForensicResult<RecycledItem> {
             [0, rest @ ..] => latin1z(rest),
             _ => latin1z(ansi),
         };
-        RecycleFormat::Info2Ansi
-    } else {
-        RecycleFormat::Info2Unicode
-    };
+    }
     Ok(RecycledItem {
         original_path,
         size,

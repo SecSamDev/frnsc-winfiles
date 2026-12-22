@@ -416,3 +416,78 @@ fn a_tree_key_with_a_bad_id_does_not_make_its_file_unregistered() {
     assert_eq!(errs(&items).len(), 1, "{items:?}");
     assert!(anomalies(&items, r"\Updater").is_empty(), "{items:?}");
 }
+
+/// What Windows itself leaves behind: an Index 0 Tree key with its SD, no Tasks key, no file.
+#[test]
+fn a_stock_leftover_tree_key_has_one_name_of_its_own() {
+    let xml = healthy_xml();
+    let leftover = |sd| {
+        let mut reg = Reg::of(&xml).registry();
+        Reg {
+            path: r"\Old",
+            guid: "{22222222-2222-2222-2222-222222222222}",
+            index: 0,
+            sd,
+            ..Reg::of(&xml)
+        }
+        .tree(&mut reg);
+        parse(Some(one_file(xml.clone())), Some(reg))
+    };
+    assert_eq!(anomalies(&leftover(true), r"\Old"), ["stale_tree_key"]);
+    // Without the SD it is how a task is hidden: every fact stays.
+    assert_eq!(
+        anomalies(&leftover(false), r"\Old"),
+        [
+            "missing_file",
+            "missing_sd",
+            "index_zero",
+            "orphan_tree_key"
+        ]
+    );
+    // Without the Tasks folder, nobody saw that there is no file.
+    let mut reg = empty_cache();
+    Reg {
+        index: 0,
+        ..Reg::of(&xml)
+    }
+    .tree(&mut reg);
+    let items = parse(None, Some(reg));
+    assert_eq!(
+        anomalies(&items, r"\Updater"),
+        ["index_zero", "orphan_tree_key"]
+    );
+}
+
+#[test]
+fn task_paths_match_whatever_the_case_of_any_letter() {
+    let xml = healthy_xml();
+    let reg = Reg {
+        path: r"\ACTUALIZACIÓN",
+        ..Reg::of(&xml)
+    }
+    .registry();
+    let fs = files(&[(&format!("{TASKS}/Actualización"), xml)]);
+    let items = parse(Some(fs), Some(reg));
+    assert_eq!(oks(&items).len(), 1, "{items:?}");
+    assert!(list(oks(&items)[0], "task.anomalies").is_empty());
+}
+
+#[test]
+fn two_files_differing_only_by_case_are_both_reported() {
+    let xml = healthy_xml();
+    let fs = files(&[
+        (&format!("{TASKS}/Updater"), xml.clone()),
+        (&format!("{TASKS}/updater"), xml.clone()),
+    ]);
+    let items = parse(Some(fs), Some(Reg::of(&xml).registry()));
+    assert_eq!(oks(&items).len(), 2, "{items:?}");
+}
+
+#[test]
+fn booleans_are_read_whatever_their_case() {
+    let task = parse_task_xml(
+        b"<Task><Settings><Enabled>False</Enabled><Hidden>TRUE</Hidden></Settings></Task>",
+    )
+    .unwrap();
+    assert!(!task.enabled && task.hidden);
+}

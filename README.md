@@ -29,12 +29,14 @@ Facts, not verdicts.
 | | `index_zero` | `Tree` key with `Index` 0 |
 | | `orphan_tree_key`, `orphan_task_key` | `Tree` and `Tasks` do not point at each other |
 | | `action_mismatch` | file and registry would run different things |
+| | `stale_tree_key` | `missing_file`, `index_zero` and `orphan_tree_key` at once, with the `SD` in place: reported under this one name |
 | | `file_hash_mismatch` | SHA-256 of the file (without its BOM) is not `TaskCache`'s `Hash` |
 
 **Windows leaves some of these itself.** Every Windows 10 / Server host tested had 20 to 28 stock
-`Tree` keys under `\Microsoft\Windows` that are `index_zero`, `orphan_tree_key` and `missing_file` at
-once, and one upgraded host had 7 `unregistered_file` leftovers. `missing_sd`, `action_mismatch` and
-`file_hash_mismatch` did not appear on any of them.
+`Tree` keys under `\Microsoft\Windows` with no task left behind them: they are `stale_tree_key`.
+The same key without its `SD` keeps each of its anomalies. One upgraded host also had 7
+`unregistered_file` leftovers. `missing_sd`, `action_mismatch` and `file_hash_mismatch` did not
+appear on any of them.
 
 Only the installation's own `C:\Windows\System32\Tasks` is compared with `TaskCache`. Other task
 folders (`SysWOW64\Tasks`, `Windows.old`, a collection's own layout) are reported without

@@ -197,3 +197,36 @@ fn system_and_service_profiles_are_read_too() {
         assert_eq!(users, ["LocalService", "bob", "systemprofile"], "{items:?}");
     }
 }
+
+#[test]
+fn utf16_without_a_bom_is_recognised() {
+    let text = "whoami\r\ndir\r\n";
+    for big in [false, true] {
+        let bytes: Vec<u8> = text
+            .encode_utf16()
+            .flat_map(|u| {
+                if big {
+                    u.to_be_bytes()
+                } else {
+                    u.to_le_bytes()
+                }
+            })
+            .collect();
+        assert_eq!(read(&bytes), own(&[("whoami", 1), ("dir", 2)]), "big={big}");
+    }
+    assert_eq!(read(b"a\nb"), own(&[("a", 1), ("b", 2)]));
+}
+
+#[test]
+fn the_user_is_the_profile_not_an_earlier_folder_called_users() {
+    let fs = InMemoryVirtualFileSystem::new().with_file(
+        "cases/Users/x/host/C/Users/alice/PSReadLine/ConsoleHost_history.txt",
+        "a\n",
+    );
+    for items in run_both(fs) {
+        assert_eq!(
+            string_of(oks(&items)[0], dictionary::USER_NAME),
+            Some("alice")
+        );
+    }
+}

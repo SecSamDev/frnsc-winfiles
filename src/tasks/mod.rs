@@ -50,3 +50,8 @@ impl TaskAction {
 pub(crate) fn normalize_clsid(text: &str) -> String {
     format!("{{{}}}", text.trim_matches(['{', '}'])).to_ascii_uppercase()
 }
+
+/// The form task paths are compared in: Windows ignores the case of any letter.
+fn fold(path: &str) -> String {
+    path.to_lowercase()
+}

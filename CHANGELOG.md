@@ -19,3 +19,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fuzz targets for every reader.
 - Depth and count limits are reported, never a silent cut; SYSTEM and service profile histories
   are read; Recycle Bin records are read one file at a time.
+- Stock Windows leftover `Tree` keys are one anomaly, `stale_tree_key`.
+- Task paths match ignoring any letter's case; BOM-less UTF-16 history is read; XP `Dc<n>`
+  folder contents are ignored.

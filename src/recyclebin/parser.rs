@@ -7,11 +7,11 @@ use forensic_rs::dictionary;
 use forensic_rs::prelude::*;
 
 use super::{RecycledItem, read_i_file, read_info2};
-use crate::locate::{locate_files, read_bounded, walk_files};
+use crate::locate::{locate_files, read_bounded, resolve_dir, subdirectories, walk_files};
 
 /// The ForensicArtifacts definition of the Recycle Bin's metadata files.
 pub const DEFINITION: &str = "WindowsRecycleBinMetadata";
-const BIN_ROOTS: [&str; 2] = [r"C:\$Recycle.Bin", r"C:\Recycler"];
+const BIN_ROOTS: [&str; 2] = ["$Recycle.Bin", "Recycler"];
 const MAX_DEPTH: u32 = 8;
 const MAX_I_FILE: u64 = 128 * 1024;
 const MAX_INFO2: u64 = 16 * 1024 * 1024;
@@ -81,28 +81,29 @@ fn in_deleted_folder(path: &str) -> bool {
 /// The subdirectories of the bin roots: one per SID.
 fn bin_folders(fs: &dyn FileSystem, errors: &mut Vec<ForensicError>) -> Vec<String> {
     let mut out = Vec::new();
-    for root in BIN_ROOTS {
-        let Ok(entries) = fs.read_dir(FPath::new(root)) else {
-            continue;
-        };
-        for entry in entries {
-            match entry {
-                Ok(e) if e.file_type == VFileType::Directory => out.push(e.path.to_string()),
-                Ok(_) => {}
-                Err(e) => errors.push(e),
-            }
-        }
+    for root in bin_roots(fs) {
+        out.extend(
+            subdirectories(fs, root.as_str(), errors)
+                .into_iter()
+                .map(|p| p.to_string()),
+        );
     }
     out
+}
+
+/// The bin roots this source has, in whatever case it stores them.
+fn bin_roots(fs: &dyn FileSystem) -> Vec<FPathBuf> {
+    BIN_ROOTS
+        .iter()
+        .filter_map(|name| resolve_dir(fs, "C:", &[name]))
+        .collect()
 }
 
 fn own_search(fs: &dyn FileSystem) -> (Vec<(FPathBuf, FoundBy)>, Vec<ForensicError>) {
     let mut errors = Vec::new();
     let mut files = Vec::new();
-    for root in BIN_ROOTS {
-        if fs.metadata(FPath::new(root)).is_ok() {
-            files.extend(walk_files(fs, root, 2, is_metadata, &mut errors));
-        }
+    for root in bin_roots(fs) {
+        files.extend(walk_files(fs, root.as_str(), 2, is_metadata, &mut errors));
     }
     let mut found_by = FoundBy::Location;
     if files.is_empty() {

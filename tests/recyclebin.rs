@@ -258,3 +258,13 @@ fn a_collection_in_its_own_layout_is_found_by_name() {
         );
     }
 }
+
+#[test]
+fn bin_folders_are_found_whatever_their_case() {
+    // Content with no index: only listing the bin folder can see it.
+    let fs =
+        InMemoryVirtualFileSystem::new().with_file("C:/$RECYCLE.BIN/S-1-5-18/$RCCCCCC.exe", "x");
+    for items in run_both(fs) {
+        assert_eq!(oks(&items).len(), 1, "{items:?}");
+    }
+}

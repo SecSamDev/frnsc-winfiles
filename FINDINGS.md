@@ -4,7 +4,7 @@
 
 | Area | State | Notes |
 |---|---|---|
-| Recycle Bin, PowerShell history, scheduled tasks | implemented | not pushed; no GitHub repo yet |
+| Recycle Bin, PowerShell history, scheduled tasks | implemented | on GitHub as `SecSamDev/frnsc-winfiles` |
 
 ## Pending
 

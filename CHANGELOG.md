@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Paths are compared whatever their spelling, so a catalog run no longer doubles history commands
   or orphan content; folders differing only by case are all read; a source without `C:` is read
   from its root; the task join stays fast with many unread folders.
+- A collection with its own layout and a single `System32\Tasks` has that folder compared with
+  `TaskCache`.
 
 ### Added
 

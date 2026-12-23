@@ -353,12 +353,6 @@ fn other_trees_are_reported_not_compared() {
         assert!(anomalies(&items, path).is_empty(), "{path}");
     }
     assert_eq!(list(task(&items, r"\Wow"), "task.sources"), ["xml"]);
-
-    // Only a copy: nothing to compare with, and it is said.
-    let copy = files(&[("host/C/Windows/System32/Tasks/Copy", xml.clone())]);
-    let items = parse(Some(copy), Some(Reg::of(&xml).registry()));
-    assert_eq!(errs(&items).len(), 1, "{items:?}");
-    assert!(anomalies(&items, r"\Updater").is_empty());
 }
 
 #[test]
@@ -590,4 +584,43 @@ fn the_join_stays_fast_with_many_unread_folders() {
     );
     assert_eq!(joined.len(), 30_000);
     assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_collection_with_one_tasks_folder_is_compared_with_the_registry() {
+    let xml = healthy_xml();
+    let fs = files(&[
+        ("host/C/Windows/System32/Tasks/Updater", xml.clone()),
+        // Neither of these is a second installation to choose between.
+        ("host/C/Windows/SysWOW64/Tasks/Wow", xml.clone()),
+        ("host/C/Windows.old/Windows/System32/Tasks/Old", xml.clone()),
+    ]);
+    let items = parse(Some(fs), Some(Reg::of(&xml).registry()));
+    assert!(errs(&items).is_empty(), "{items:?}");
+    assert_eq!(oks(&items).len(), 3, "{items:?}");
+    let updater = task(&items, r"\Updater");
+    assert_eq!(list(updater, "task.sources"), ["xml", "registry"]);
+    assert!(list(updater, "task.anomalies").is_empty(), "{updater:?}");
+    // It was found by searching, and says so.
+    assert_eq!(
+        string_of(updater, dictionary::ARTIFACT_LOCATED_BY),
+        Some("file_name")
+    );
+}
+
+#[test]
+fn a_collection_with_two_tasks_folders_is_not_compared() {
+    let xml = healthy_xml();
+    let fs = files(&[
+        ("a/C/Windows/System32/Tasks/Updater", xml.clone()),
+        ("b/C/Windows/System32/Tasks/Updater", xml.clone()),
+    ]);
+    let items = parse(Some(fs), Some(Reg::of(&xml).registry()));
+    assert_eq!(errs(&items).len(), 1, "{items:?}");
+    assert_eq!(oks(&items).len(), 3, "{items:?}");
+    assert!(
+        oks(&items)
+            .iter()
+            .all(|r| list(r, "task.anomalies").is_empty())
+    );
 }

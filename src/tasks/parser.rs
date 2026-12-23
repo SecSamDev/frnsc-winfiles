@@ -82,6 +82,8 @@ struct Collected {
     errors: Vec<ForensicError>,
     /// The limit on files was reported.
     full: bool,
+    /// The standard tree was found by searching.
+    searched: bool,
 }
 
 impl Collected {
@@ -217,6 +219,17 @@ const OTHER_TASK_FOLDERS: [&[&str]; 3] = [
     &["Windows.old", "Windows", "SysWOW64", "Tasks"],
 ];
 
+/// A `System32\Tasks` folder of an installation, not of one an upgrade left behind.
+fn is_installation_tree(folder: &str) -> bool {
+    let mut parts = folder.rsplit('/').skip(1);
+    parts
+        .next()
+        .is_some_and(|p| p.eq_ignore_ascii_case("System32"))
+        && !folder
+            .split('/')
+            .any(|p| p.eq_ignore_ascii_case("Windows.old"))
+}
+
 /// Each legacy `.job` task, which this parser does not read.
 fn job_files(fs: &dyn FileSystem, errors: &mut Vec<ForensicError>) {
     for folder in resolve_dirs(fs, "C:", &["Windows", "Tasks"]) {
@@ -250,20 +263,28 @@ fn collect(
         cancellation: cancellation.clone(),
         ..Collected::default()
     };
-    let standard = resolve_dirs(fs, "C:", &["Windows", "System32", "Tasks"]);
-    for folder in &standard {
-        tree.present = true;
-        out.tree(fs, folder.as_path(), "", 0, true, &mut tree.unlisted);
-    }
+    let mut standard = resolve_dirs(fs, "C:", &["Windows", "System32", "Tasks"]);
     // A Windows volume is read where Windows keeps tasks; anything else is searched.
-    let folders = if is_windows_volume(fs) {
+    let folders: Vec<FPathBuf> = if is_windows_volume(fs) {
         OTHER_TASK_FOLDERS
             .iter()
             .flat_map(|names| resolve_dirs(fs, "C:", names))
             .collect()
     } else {
-        task_folders(fs, cancellation, &mut out.errors)
+        let found = task_folders(fs, cancellation, &mut out.errors);
+        // A collection with its own layout: its only installation's tree is the one the
+        // registry describes. With several, nothing says which.
+        let mut installed = found.iter().filter(|f| is_installation_tree(f.as_str()));
+        if let (Some(only), None) = (installed.next(), installed.next()) {
+            standard.push(only.clone());
+            out.searched = true;
+        }
+        found
     };
+    for folder in &standard {
+        tree.present = true;
+        out.tree(fs, folder.as_path(), "", 0, true, &mut tree.unlisted);
+    }
     for folder in folders {
         let is_standard = standard
             .iter()
@@ -289,6 +310,8 @@ struct Run {
     host: String,
     acquisition: Acquisition,
     provenance: ProvenanceStore,
+    /// The standard tree was found by searching.
+    searched: bool,
 }
 
 impl Run {
@@ -326,7 +349,7 @@ impl Run {
         let xml = file.as_ref().and_then(|f| f.task.as_ref());
         if let Some(file) = &file {
             sources.push(Text::Borrowed("xml"));
-            let found_by = if file.standard {
+            let found_by = if file.standard && !self.searched {
                 FoundBy::Location
             } else {
                 FoundBy::FileName
@@ -466,6 +489,7 @@ impl ArtifactParserFactory for ScheduledTasksParserFactory {
             host: ctx.host().to_string(),
             acquisition: ctx.acquisition(),
             provenance: ctx.provenance_store().clone(),
+            searched: collected.searched,
         };
         let cancellation = ctx.cancellation().clone();
         Ok(ParserRun::pull(

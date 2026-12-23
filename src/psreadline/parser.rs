@@ -269,9 +269,18 @@ impl ArtifactParserFactory for PowerShellHistoryParserFactory {
             .map(|(i, file)| (key(&file.path), i))
             .collect();
         // What the catalog and the name search find may be one of those, spelled another way.
+        // The catalog's spelling is the one an inventory or a lock names, so it wins.
         let mut add =
             |files: &mut Vec<HistoryFile>, found: HistoryFile| match seen.get(&key(&found.path)) {
-                Some(&at) => files[at].by_catalog |= found.by_catalog,
+                Some(&at) => {
+                    let listed = &mut files[at];
+                    listed.by_catalog |= found.by_catalog;
+                    if found.by_catalog
+                        && canonical(listed.path.as_str()) == canonical(found.path.as_str())
+                    {
+                        listed.path = found.path;
+                    }
+                }
                 None => {
                     seen.insert(key(&found.path), files.len());
                     files.push(found);

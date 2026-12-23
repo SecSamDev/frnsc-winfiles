@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- A source with no task folder, no task file and no `TaskCache` no longer reports that the task
+  checks were skipped.
+- A history file that both a profile listing and the run's catalog find is read under the
+  catalog's spelling, so a locked run, which knows only that one, no longer refuses it.
 - Paths are compared whatever their spelling, so a catalog run no longer doubles history commands
   or orphan content; folders differing only by case are all read; a source without `C:` is read
   from its root; the task join stays fast with many unread folders.

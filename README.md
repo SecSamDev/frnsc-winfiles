@@ -41,7 +41,8 @@ appear on any of them.
 
 Only the installation's own `C:\Windows\System32\Tasks` is compared with `TaskCache`. Other task
 folders (`SysWOW64\Tasks`, `Windows.old`, a collection's own layout) are reported without
-comparison. When a source is missing, the run says which checks were skipped.
+comparison. When one of the two sources is missing, the run says which checks were skipped; with
+neither there is nothing to check.
 
 `$I` records give the deleted file's length (`file.size`); `INFO2` only records the space it took
 on disk (`recyclebin.size_on_disk`).

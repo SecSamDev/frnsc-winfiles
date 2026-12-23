@@ -289,6 +289,19 @@ fn folders_that_differ_only_by_case_are_all_read() {
     }
 }
 
+/// The run's catalog names the files an inventory or a lock knows: a file the profiles list too
+/// is read, and reported, under the catalog's spelling.
+#[test]
+fn a_file_the_catalog_finds_keeps_the_catalogs_spelling() {
+    let path = format!("Users/bob/{HISTORY_TAIL}");
+    let fs = mounted(&[(&path, b"whoami\n".to_vec()), ("Windows/a", vec![])]);
+    let definition = catalog("WindowsPowerShellHistory", DEFINITION_PATHS);
+    let [_, with] = run_mounted(&PowerShellHistoryParserFactory::new(), fs, definition);
+    let record = oks(&with)[0];
+    let spelled = string_of(record, dictionary::ARTIFACT_PATH).unwrap();
+    assert!(!spelled.starts_with("C:"), "{spelled}");
+}
+
 #[test]
 fn a_mounted_collection_reads_each_command_once() {
     let path = format!("Users/bob/{HISTORY_TAIL}");

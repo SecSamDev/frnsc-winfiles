@@ -282,6 +282,20 @@ fn com_tasks_and_missing_actions_do_not_mismatch() {
     assert!(anomalies(&items, r"\Updater").is_empty(), "{items:?}");
 }
 
+/// A source with no scheduled tasks at all has nothing to check: a pipeline counts every parser
+/// error as a loss.
+#[test]
+fn a_source_with_neither_task_files_nor_taskcache_says_nothing() {
+    let other = || InMemoryVirtualFileSystem::new().with_file("C:/Windows/notes.txt", "x");
+    for (fs, reg) in [
+        (Some(other()), None),
+        (Some(other()), Some(TestingRegistry::empty())),
+    ] {
+        let items = parse(fs, reg);
+        assert!(items.is_empty(), "{items:?}");
+    }
+}
+
 #[test]
 fn an_unavailable_source_raises_no_accusation() {
     let xml = healthy_xml();

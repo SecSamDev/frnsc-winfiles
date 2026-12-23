@@ -454,22 +454,26 @@ impl ArtifactParserFactory for ScheduledTasksParserFactory {
             None => Collected::default(),
         };
         let mut errors = collected.errors;
-        if !tree.present {
-            errors.push(skipped(
-                "no Windows\\System32\\Tasks folder: missing_file, unregistered_file, \
-                 action_mismatch and file_hash_mismatch were not checked",
-            ));
-        }
+        let mut unreadable = false;
         let cache = match ctx.registry() {
             Some(registry) => match read_task_cache(registry.as_ref()) {
                 Ok(cache) => cache,
                 Err(e) => {
+                    unreadable = true;
                     errors.push(e);
                     None
                 }
             },
             None => None,
         };
+        // With neither a task folder, a task file nor a TaskCache there is nothing to check.
+        let nothing = !tree.present && collected.files.is_empty() && cache.is_none() && !unreadable;
+        if !tree.present && !nothing {
+            errors.push(skipped(
+                "no Windows\\System32\\Tasks folder: missing_file, unregistered_file, \
+                 action_mismatch and file_hash_mismatch were not checked",
+            ));
+        }
         let cache = match cache {
             Some(cache) => {
                 errors.extend(cache.errors);
@@ -477,10 +481,12 @@ impl ArtifactParserFactory for ScheduledTasksParserFactory {
                 Some(cache.tasks)
             }
             None => {
-                errors.push(skipped(
-                    "no readable TaskCache: hidden, unregistered and mismatching tasks were not \
-                     checked",
-                ));
+                if !nothing {
+                    errors.push(skipped(
+                        "no readable TaskCache: hidden, unregistered and mismatching tasks were \
+                         not checked",
+                    ));
+                }
                 None
             }
         };

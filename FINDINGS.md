@@ -27,7 +27,8 @@
   task there without an error or a mismatch.
 - 2026-12-22: forensic-rs's catalog name fallback (`file_name_patterns`) turns `Tasks\**10` into the
   file-name pattern `**10`, matching any file whose name ends in "10". The tasks parser does not use
-  the catalog. Unfixed upstream.
+  the catalog. Fixed on forensic-rs branch `fix/globstar-depth-pattern` (2026-12-23), not released;
+  until then a pipeline lock over a source with no task file in its usual place picks up such files.
 - 2026-12-22: the version 1 `$I` reader was checked on three real Windows 7 era files, resident in
   their `$MFT`s: no errors, and a deleted folder's size agreed with the files listed inside it.
 - 2026-12-22: the XP `INFO2` reader was checked on the NIST "Hacking Case" image: four entries, no

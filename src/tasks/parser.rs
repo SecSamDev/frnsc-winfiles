@@ -12,6 +12,10 @@ use super::{
 };
 use crate::locate::{canonical, is_windows_volume, read_bounded, resolve_dirs};
 
+/// The ForensicArtifacts definition of the task files. A pipeline locks its inputs by it; the
+/// parser finds its files itself, as the definition's legacy `.job` half is not read.
+pub const DEFINITION: &str = "WindowsScheduledTasks";
+
 /// Deep enough for `<collection>/<host>/C/Windows.old/Windows/System32/Tasks`.
 const SEARCH_DEPTH: u32 = 10;
 /// The deepest folder below a `Tasks` folder that is read.
@@ -63,7 +67,10 @@ impl Default for ScheduledTasksParserFactory {
                 env!("CARGO_PKG_VERSION"),
             )
             .with_artifacts(vec![Artifact::from(WindowsArtifacts::ScheduledTasks)])
-            .with_fields(FIELDS),
+            .with_fields(FIELDS)
+            .with_requirements(vec![Requirement::Artifact(ArtifactRef::from_static(
+                DEFINITION,
+            ))]),
         }
     }
 }

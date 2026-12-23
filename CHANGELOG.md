@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `windows.scheduled_tasks` declares the `WindowsScheduledTasks` definition, so a pipeline can
+  plan it.
+- A source without a `C:` folder is read without the drive, so paths are spelled as an inventory
+  or a lock names them (frnsc-pipeline's locked runs refused every task file).
 - A source with no task folder, no task file and no `TaskCache` no longer reports that the task
   checks were skipped.
 - A history file that both a profile listing and the run's catalog find is read under the

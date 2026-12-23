@@ -296,6 +296,32 @@ fn a_source_with_neither_task_files_nor_taskcache_says_nothing() {
     }
 }
 
+/// A collection folder answers to `C:/…` without holding a `C:` folder. An inventory or a lock
+/// names its files without the drive, so the parser must open them that way.
+#[test]
+fn a_source_without_a_drive_folder_is_read_without_the_drive() {
+    let fs = mounted(&[("Windows/System32/Tasks/Updater", healthy_xml())]);
+    let items = run(
+        &ScheduledTasksParserFactory::new(),
+        TriageSources::builder().vfs(fs).build(),
+    );
+    let records = oks(&items);
+    assert_eq!(records.len(), 1, "{items:?}");
+    let path = string_of(records[0], dictionary::ARTIFACT_PATH).unwrap();
+    assert_eq!(path, "Windows/System32/Tasks/Updater");
+}
+
+/// A pipeline plans a parser, and locks its inputs, by the definitions it declares.
+#[test]
+fn the_parser_declares_the_scheduled_tasks_definition() {
+    let factory = ScheduledTasksParserFactory::new();
+    let declared = &factory.descriptor().requirements;
+    assert!(
+        matches!(&declared[..], [Requirement::Artifact(a)] if &*a.name == "WindowsScheduledTasks"),
+        "{declared:?}"
+    );
+}
+
 #[test]
 fn an_unavailable_source_raises_no_accusation() {
     let xml = healthy_xml();

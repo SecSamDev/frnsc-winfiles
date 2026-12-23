@@ -147,15 +147,17 @@ pub(crate) fn subdirectories(
 
 /// Every directory `names` below `root`, each name matched ignoring case: a collection copied
 /// onto a case-sensitive filesystem keeps whatever case Windows used, even both `System32` and
-/// `system32`. A filesystem with no `C:` is read from its root instead.
+/// `system32`. Without a `C:` folder the source is read from its root, so that paths are spelled
+/// as an inventory or a lock names them, even where `C:/…` would open too.
 pub(crate) fn resolve_dirs(fs: &dyn FileSystem, root: &str, names: &[&str]) -> Vec<FPathBuf> {
-    let root = match root {
-        "C:" if fs.read_dir(FPath::new(root)).is_err() => "",
-        _ => root,
-    };
-    let mut at = vec![FPathBuf::from(root)];
     // What can't be listed here is met again, and reported, by whoever reads it.
     let mut errors = Vec::new();
+    let root = match root {
+        "C:" if fs.read_dir(FPath::new("")).is_ok() && !has_drive_folder(fs, &mut errors) => "",
+        _ => root,
+    };
+    errors.clear();
+    let mut at = vec![FPathBuf::from(root)];
     for name in names {
         let mut next = Vec::new();
         for folder in &at {
@@ -173,6 +175,17 @@ pub(crate) fn resolve_dirs(fs: &dyn FileSystem, root: &str, names: &[&str]) -> V
     }
     at.sort();
     at
+}
+
+fn has_drive_folder(fs: &dyn FileSystem, errors: &mut Vec<ForensicError>) -> bool {
+    // As text: `FPath` takes `C:` for a drive, which has no file name.
+    subdirectories(fs, "", errors).iter().any(|d| {
+        d.as_str()
+            .trim_matches('/')
+            .rsplit('/')
+            .next()
+            .is_some_and(|n| n.eq_ignore_ascii_case("C:"))
+    })
 }
 
 /// Whether the source is a Windows volume, whose artifacts are in their standard places.

@@ -9,7 +9,7 @@ pub use cache::{
     CacheTask, DynamicInfo, TaskCache, parse_actions, parse_dynamic_info, read_task_cache,
 };
 pub use join::{FoundFile, JoinedTask, StandardTree, TaskAnomaly, join};
-pub use parser::{FIELDS, ScheduledTasksParserFactory};
+pub use parser::{DEFINITION, FIELDS, ScheduledTasksParserFactory};
 pub use xml::{TaskFile, parse_task_xml};
 
 /// One thing a task does.

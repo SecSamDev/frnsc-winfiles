@@ -4,7 +4,7 @@
 
 | Area | State | Notes |
 |---|---|---|
-| Recycle Bin, PowerShell history, scheduled tasks | implemented | on GitHub as `SecSamDev/frnsc-winfiles` |
+| Recycle Bin, PowerShell history, scheduled tasks | implemented | on GitHub as `ForensicRS/frnsc-winfiles` |
 
 ## Pending
 
